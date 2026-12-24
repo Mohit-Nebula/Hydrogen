@@ -1855,8 +1855,11 @@ public sealed class PdfiumService : IDisposable
     }
 
     /// <summary>
-    /// Reorders pages cleanly by creating a new FPDF_DOCUMENT and importing pages via FPDF_ImportPagesByIndex.
-    /// Caller receives the new document handle (and must close the previous handle).
+    /// Reorders pages in place via FPDF_MovePages when <paramref name="newOrderZeroBased"/> is a full
+    /// permutation of the document's pages, preserving outlines, AcroForm fields, widgets, and metadata.
+    /// Falls back to creating a new document via FPDF_ImportPagesByIndex for non-permutations or if no
+    /// in-place moves were performed. Callers must only close <paramref name="srcDocHandle"/> when
+    /// the returned handle differs from it.
     /// </summary>
     public async Task<(IntPtr NewDocumentHandle, int PageCount)> ReorderPagesAsync(
         IntPtr srcDocHandle,
@@ -1873,6 +1876,58 @@ public sealed class PdfiumService : IDisposable
         {
             return await Task.Run(() =>
             {
+                int total = PdfiumNative.FPDF_GetPageCount(srcDocHandle);
+                if (IsFullPermutation(newOrderZeroBased, total))
+                {
+                    if (IsIdentityOrder(newOrderZeroBased))
+                    {
+                        return (srcDocHandle, total);
+                    }
+
+                    var current = Enumerable.Range(0, total).ToList();
+                    var appliedMoves = new List<(int SourcePos, int DestPos)>();
+                    var singleIndex = new int[1];
+                    bool moveFailed = false;
+
+                    for (int destIdx = 0; destIdx < newOrderZeroBased.Count; destIdx++)
+                    {
+                        int desiredOrigPage = newOrderZeroBased[destIdx];
+                        int curPos = current.IndexOf(desiredOrigPage);
+                        if (curPos == destIdx) continue;
+
+                        singleIndex[0] = curPos;
+                        if (!PdfiumNative.FPDF_MovePages(srcDocHandle, singleIndex, 1, destIdx))
+                        {
+                            moveFailed = true;
+                            break;
+                        }
+
+                        appliedMoves.Add((curPos, destIdx));
+                        int moved = current[curPos];
+                        current.RemoveAt(curPos);
+                        current.Insert(destIdx, moved);
+                    }
+
+                    if (!moveFailed)
+                    {
+                        return (srcDocHandle, PdfiumNative.FPDF_GetPageCount(srcDocHandle));
+                    }
+
+                    // Roll back any completed moves in reverse order so the open document stays consistent.
+                    // For a single page, FPDF_MovePages places it directly at final 0-based index origPos.
+                    for (int i = appliedMoves.Count - 1; i >= 0; i--)
+                    {
+                        var (origPos, destPos) = appliedMoves[i];
+                        singleIndex[0] = destPos;
+                        PdfiumNative.FPDF_MovePages(srcDocHandle, singleIndex, 1, origPos);
+                    }
+
+                    if (appliedMoves.Count > 0)
+                    {
+                        return (IntPtr.Zero, 0);
+                    }
+                }
+
                 IntPtr newDoc = PdfiumNative.FPDF_CreateNewDocument();
                 if (newDoc == IntPtr.Zero) return (IntPtr.Zero, 0);
 
@@ -1893,6 +1948,28 @@ public sealed class PdfiumService : IDisposable
         {
             _pdfGate.Release();
         }
+    }
+
+    private static bool IsFullPermutation(IReadOnlyList<int> order, int totalPages)
+    {
+        if (totalPages <= 0 || order.Count != totalPages) return false;
+        var seen = new bool[totalPages];
+        for (int i = 0; i < totalPages; i++)
+        {
+            int idx = order[i];
+            if (idx < 0 || idx >= totalPages || seen[idx]) return false;
+            seen[idx] = true;
+        }
+        return true;
+    }
+
+    private static bool IsIdentityOrder(IReadOnlyList<int> order)
+    {
+        for (int i = 0; i < order.Count; i++)
+        {
+            if (order[i] != i) return false;
+        }
+        return true;
     }
 
     public async Task<int> MergeExternalPdfAsync(

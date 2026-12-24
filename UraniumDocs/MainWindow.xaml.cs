@@ -543,24 +543,30 @@ public sealed partial class MainWindow : Window
         UpdateMemoryTelemetry(_ramGovernor.GetMemoryStats());
     }
 
-    private async Task HibernateTabAsync(PdfTabSession tab)
+    private async Task<bool> HibernateTabAsync(PdfTabSession tab)
     {
-        if (tab.DocumentHandle == IntPtr.Zero) return;
+        if (tab.DocumentHandle == IntPtr.Zero) return false;
 
         PersistTabReadingState(tab);
+
+        string? previousSnapshotPath = tab.HibernatedSnapshotPath;
+        string? newSnapshotPath = null;
 
         if (tab.IsDirty)
         {
             try
             {
                 Directory.CreateDirectory(TempEditsDirectory);
-                string snapshotPath = Path.Combine(TempEditsDirectory, $"{tab.Id:N}.pdf");
-                await _pdfium.SaveDocumentToFileAsync(tab.DocumentHandle, snapshotPath);
-                tab.HibernatedSnapshotPath = snapshotPath;
+                newSnapshotPath = Path.Combine(TempEditsDirectory, $"{tab.Id:N}-{Guid.NewGuid():N}.pdf");
+                await _pdfium.SaveDocumentToFileAsync(tab.DocumentHandle, newSnapshotPath);
+                tab.HibernatedSnapshotPath = newSnapshotPath;
             }
-            catch
+            catch (Exception ex)
             {
-                // Keep sleeping gracefully even if temp write failed
+                TryDeleteFile(newSnapshotPath);
+                tab.HibernatedSnapshotPath = previousSnapshotPath;
+                StatusText.Text = $"Could not hibernate {tab.Title}: failed to save snapshot ({ex.Message})";
+                return false;
             }
         }
 
@@ -568,6 +574,15 @@ public sealed partial class MainWindow : Window
         tab.DocumentHandle = IntPtr.Zero;
         tab.IsSleeping = true;
         await _pdfium.CloseDocumentAsync(handle);
+
+        // Remove the previous snapshot only after PDFium releases its handle to it.
+        if (!string.IsNullOrWhiteSpace(previousSnapshotPath) &&
+            !string.Equals(previousSnapshotPath, newSnapshotPath, StringComparison.OrdinalIgnoreCase))
+        {
+            TryDeleteFile(previousSnapshotPath);
+        }
+
+        return true;
     }
 
     private async Task HibernateInactiveTabsAsync()
@@ -629,9 +644,12 @@ public sealed partial class MainWindow : Window
             var tab = Tabs.FirstOrDefault(t => t.Id == id);
             if (tab is not null && !ReferenceEquals(tab, _primaryTab) && !(_isSplitView && ReferenceEquals(tab, _secondaryTab)))
             {
-                await HibernateTabAsync(tab);
+                bool hibernated = await HibernateTabAsync(tab);
                 UpdateMemoryTelemetry(_ramGovernor.GetMemoryStats());
-                StatusText.Text = $"💤 Hibernated {tab.Title}";
+                if (hibernated)
+                {
+                    StatusText.Text = $"💤 Hibernated {tab.Title}";
+                }
             }
         }
     }
@@ -2048,18 +2066,24 @@ public sealed partial class MainWindow : Window
     private static void DeleteTabTempSnapshot(PdfTabSession tab)
     {
         if (string.IsNullOrWhiteSpace(tab.HibernatedSnapshotPath)) return;
+        TryDeleteFile(tab.HibernatedSnapshotPath);
+        tab.HibernatedSnapshotPath = null;
+    }
+
+    private static void TryDeleteFile(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
         try
         {
-            if (File.Exists(tab.HibernatedSnapshotPath))
+            if (File.Exists(path))
             {
-                File.Delete(tab.HibernatedSnapshotPath);
+                File.Delete(path);
             }
         }
         catch
         {
             // Best effort cleanup
         }
-        tab.HibernatedSnapshotPath = null;
     }
 
     private static void CleanupStaleTempSnapshots()
