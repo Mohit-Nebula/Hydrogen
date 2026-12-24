@@ -1,0 +1,23 @@
+name: Build Hydrogen (Windows x64 Release)
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Restore Hydrogen.sln (x64)
+        run: dotnet restore Hydrogen.sln -p:Platform=x64
+
+      - name: Build Hydrogen.sln (Release x64)
+        run: dotnet build Hydrogen.sln -c Release -p:Platform=x64 --no-restore

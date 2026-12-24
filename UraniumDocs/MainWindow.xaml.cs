@@ -1946,40 +1946,48 @@ public sealed partial class MainWindow : Window
 
     private async Task<bool> SaveDocumentAsync(PdfTabSession tab)
     {
+        string targetPath = tab.FilePath;
+        string? previousSnapshotPath = tab.HibernatedSnapshotPath;
+        string swapPath = $"{targetPath}.hydrogen-{Guid.NewGuid():N}.tmp";
+
+        int savedPage = tab.CurrentPageIndex;
+        double savedScroll = tab.ScrollOffsetY;
+        double savedRatio = tab.ScrollOffsetRatio;
+        int savedZoom = tab.ZoomPercent;
+        PdfZoomMode savedZoomMode = tab.ZoomMode;
+
+        bool boundPrimary = ReferenceEquals(tab, _primaryTab);
+        bool boundSecondary = _isSplitView && ReferenceEquals(tab, _secondaryTab);
+        bool swapWritten = false;
+        bool oldHandleClosed = false;
+        bool replacedOriginal = false;
+
         try
         {
             if (tab.DocumentHandle == IntPtr.Zero)
             {
-                string src = !string.IsNullOrWhiteSpace(tab.HibernatedSnapshotPath) && File.Exists(tab.HibernatedSnapshotPath)
-                    ? tab.HibernatedSnapshotPath
-                    : tab.FilePath;
+                string src = !string.IsNullOrWhiteSpace(previousSnapshotPath) && File.Exists(previousSnapshotPath)
+                    ? previousSnapshotPath
+                    : targetPath;
                 var (handle, count, _, _) = await _pdfium.OpenDocumentAsync(src);
                 tab.DocumentHandle = handle;
                 tab.TotalPages = count;
+                tab.IsSleeping = false;
             }
-
-            string targetPath = tab.FilePath;
-            string swapPath = $"{targetPath}.hydrogen.tmp";
-
-            int savedPage = tab.CurrentPageIndex;
-            double savedScroll = tab.ScrollOffsetY;
-            double savedRatio = tab.ScrollOffsetRatio;
-            int savedZoom = tab.ZoomPercent;
-            PdfZoomMode savedZoomMode = tab.ZoomMode;
 
             StatusText.Text = $"Saving {tab.Title}...";
             await _pdfium.SaveDocumentToFileAsync(tab.DocumentHandle, swapPath);
+            swapWritten = true;
 
-            bool boundPrimary = ReferenceEquals(tab, _primaryTab);
-            bool boundSecondary = _isSplitView && ReferenceEquals(tab, _secondaryTab);
             if (boundPrimary) PrimaryPdfPane.ClearDocument();
             if (boundSecondary) SecondaryPdfPane.ClearDocument();
 
             var oldHandle = tab.DocumentHandle;
             tab.DocumentHandle = IntPtr.Zero;
             await _pdfium.CloseDocumentAsync(oldHandle);
+            oldHandleClosed = true;
 
-            IOException? moveErr = null;
+            Exception? moveErr = null;
             for (int attempt = 0; attempt < 3; attempt++)
             {
                 try
@@ -1991,14 +1999,26 @@ public sealed partial class MainWindow : Window
                 catch (IOException ex)
                 {
                     moveErr = ex;
-                    await Task.Delay(80);
+                    if (attempt < 2) await Task.Delay(80);
+                }
+                catch (Exception ex)
+                {
+                    moveErr = ex;
+                    break;
                 }
             }
 
             if (moveErr is not null) throw moveErr;
+            replacedOriginal = true;
 
-            DeleteTabTempSnapshot(tab);
-            tab.PendingBookmarks.CommitToDatabase(_database, tab.FilePath);
+            // Clean up any prior snapshot now that targetPath holds the saved edits.
+            if (!string.IsNullOrWhiteSpace(previousSnapshotPath))
+            {
+                TryDeleteFile(previousSnapshotPath);
+            }
+            tab.HibernatedSnapshotPath = null;
+
+            tab.PendingBookmarks.CommitToDatabase(_database, targetPath);
             tab.IsDirty = false;
             tab.SkipReadingStatePersist = false;
             tab.UndoStack.Clear();
@@ -2006,32 +2026,129 @@ public sealed partial class MainWindow : Window
             _pdfium.ClearThumbnailCache();
             _pdfIndex.EnqueueFile(targetPath, force: true);
 
-            var (reopenedHandle, pageCount, _, _) = await _pdfium.OpenDocumentAsync(targetPath);
-            tab.DocumentHandle = reopenedHandle;
-            tab.TotalPages = pageCount;
-            tab.CurrentPageIndex = Math.Clamp(savedPage, 0, Math.Max(0, pageCount - 1));
-            tab.ScrollOffsetY = savedScroll;
-            tab.ScrollOffsetRatio = savedRatio;
-            tab.ZoomPercent = savedZoom;
-            tab.ZoomMode = savedZoomMode;
-            tab.IsSleeping = false;
+            await ReopenTabFromPathAsync(
+                tab,
+                targetPath,
+                savedPage,
+                savedScroll,
+                savedRatio,
+                savedZoom,
+                savedZoomMode,
+                boundPrimary,
+                boundSecondary);
             PersistTabReadingState(tab);
-
-            if (boundPrimary) await PrimaryPdfPane.LoadSessionAsync(tab, _settings.ReadingMode);
-            if (boundSecondary) await SecondaryPdfPane.LoadSessionAsync(tab, _settings.ReadingMode);
-            if (ReferenceEquals(tab, _activePane.Session))
-            {
-                await RefreshSidebarForSessionAsync(tab);
-                SyncToolbarFromActivePane();
-            }
 
             StatusText.Text = $"Saved {Path.GetFileName(targetPath)} safely";
             return true;
         }
         catch (Exception ex)
         {
-            StatusText.Text = $"Save failed: {ex.Message}";
+            if (replacedOriginal)
+            {
+                // Original PDF was replaced, but a post-move step (e.g., DB commit or reopen) failed.
+                // Keep pending bookmarks if not committed yet and reopen from targetPath if handle is closed.
+                if (tab.PendingBookmarks.HasPendingChanges)
+                {
+                    tab.IsDirty = true;
+                }
+                if (tab.DocumentHandle == IntPtr.Zero)
+                {
+                    try
+                    {
+                        await ReopenTabFromPathAsync(
+                            tab,
+                            targetPath,
+                            savedPage,
+                            savedScroll,
+                            savedRatio,
+                            savedZoom,
+                            savedZoomMode,
+                            boundPrimary,
+                            boundSecondary);
+                    }
+                    catch
+                    {
+                        tab.IsSleeping = true;
+                    }
+                }
+
+                StatusText.Text = $"Save partially completed (check bookmarks/view): {ex.Message}";
+                return false;
+            }
+
+            if (!swapWritten)
+            {
+                TryDeleteFile(swapPath);
+                StatusText.Text = $"Save failed: {ex.Message}";
+                return false;
+            }
+
+            // Replacing the original PDF failed after writing swapPath.
+            // Preserve the edited temp copy, keep dirty state and pending bookmarks, and reopen from it.
+            tab.HibernatedSnapshotPath = swapPath;
+            tab.IsDirty = true;
+
+            if (oldHandleClosed)
+            {
+                try
+                {
+                    await ReopenTabFromPathAsync(
+                        tab,
+                        swapPath,
+                        savedPage,
+                        savedScroll,
+                        savedRatio,
+                        savedZoom,
+                        savedZoomMode,
+                        boundPrimary,
+                        boundSecondary);
+
+                    if (!string.IsNullOrWhiteSpace(previousSnapshotPath) &&
+                        !string.Equals(previousSnapshotPath, swapPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        TryDeleteFile(previousSnapshotPath);
+                    }
+                }
+                catch
+                {
+                    // Keep swapPath intact on tab.HibernatedSnapshotPath so retry/wake still recovers edits.
+                    tab.DocumentHandle = IntPtr.Zero;
+                    tab.IsSleeping = true;
+                }
+            }
+
+            StatusText.Text = $"Save failed (edits kept in temp copy — retry to save): {ex.Message}";
             return false;
+        }
+    }
+
+    private async Task ReopenTabFromPathAsync(
+        PdfTabSession tab,
+        string sourcePath,
+        int savedPage,
+        double savedScroll,
+        double savedRatio,
+        int savedZoom,
+        PdfZoomMode savedZoomMode,
+        bool boundPrimary,
+        bool boundSecondary)
+    {
+        var (reopenedHandle, pageCount, _, _) = await _pdfium.OpenDocumentAsync(sourcePath);
+        tab.DocumentHandle = reopenedHandle;
+        tab.TotalPages = pageCount;
+        tab.CurrentPageIndex = Math.Clamp(savedPage, 0, Math.Max(0, pageCount - 1));
+        tab.ScrollOffsetY = savedScroll;
+        tab.ScrollOffsetRatio = savedRatio;
+        tab.ZoomPercent = savedZoom;
+        tab.ZoomMode = savedZoomMode;
+        tab.IsSleeping = false;
+
+        if (boundPrimary) await PrimaryPdfPane.LoadSessionAsync(tab, _settings.ReadingMode);
+        if (boundSecondary) await SecondaryPdfPane.LoadSessionAsync(tab, _settings.ReadingMode);
+        if (ReferenceEquals(tab, _activePane.Session))
+        {
+            await RefreshSidebarForSessionAsync(tab);
+            SyncToolbarFromActivePane();
         }
     }
 
