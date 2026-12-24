@@ -25,11 +25,28 @@ A low-RAM Windows desktop suite built with **.NET 8** and **WinUI 3** (Windows A
 - **Library search & resume** — Cross-library PDF content search (`Ctrl+Shift+F`), instant reading progress resume, and automatic background tab hibernation to keep memory usage low.
 - **Default PDF association helper** — Built-in settings support for Windows PDF file association (`PdfFileAssociationService`).
 
-## Screenshots
+## Screenshots & Interactive Guide
 
-<!-- Add screenshots here once captured (e.g., docs/hydrogen.png, docs/uranium-docs.png) -->
+> **[Open the full HTML Screenshots & How-to-Use Guide (`docs/index.html`)](docs/index.html)** — a self-contained, offline-ready page with zoomable screenshots, step-by-step instructions, setup commands, and searchable keyboard shortcuts.
 
-*Screenshots coming soon.*
+### Hydrogen (File Explorer & Study Vault)
+![Hydrogen Home — Light Theme](docs/screenshots/hydrogen-home-light.png)
+![Hydrogen Home — Dark Theme](docs/screenshots/hydrogen-home-dark.png)
+
+| Eye Comfort Grid View | 12 Themes & Appearance | Auto-Watcher Rules |
+| :---: | :---: | :---: |
+| ![Hydrogen Eye Comfort Grid](docs/screenshots/hydrogen-grid-eye-comfort.png) | ![Hydrogen Themes Settings](docs/screenshots/hydrogen-settings-themes.png) | ![Hydrogen Auto-Watcher Rules](docs/screenshots/hydrogen-settings-watcher.png) |
+
+| Instant Quick Look Viewer | This PC & Drives |
+| :---: | :---: |
+| ![Hydrogen Quick Look](docs/screenshots/hydrogen-quicklook.png) | ![Hydrogen This PC](docs/screenshots/hydrogen-this-pc.png) |
+
+### Uranium Docs (UI Previews from `UraniumDocs/MainWindow.xaml`)
+*Recreated from the WinUI 3 XAML layout and `ThemeManager.cs` palettes (WinUI 3 runs natively on Windows).*
+
+| Dark Theme & Annotation Studio | Warm Paper Eye-Comfort Mode |
+| :---: | :---: |
+| ![Uranium Docs Reader Preview](docs/screenshots/uranium-docs-reader.png) | ![Uranium Docs Warm Paper Preview](docs/screenshots/uranium-docs-warm-paper.png) |
 
 ## Project Structure
 
