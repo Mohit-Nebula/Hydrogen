@@ -344,7 +344,7 @@ public sealed partial class MainWindow
         }
         TocEmptyText.Visibility = TocRootNodes.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        RefreshBookmarksList(session.FilePath);
+        RefreshBookmarksList(session);
         await RefreshAnnotationsSidebarAsync(session);
     }
 
@@ -415,10 +415,11 @@ public sealed partial class MainWindow
         }
     }
 
-    private void RefreshBookmarksList(string filePath)
+    private void RefreshBookmarksList(PdfTabSession session)
     {
         BookmarkItems.Clear();
-        foreach (var b in _database.GetPdfBookmarks(filePath))
+        var persisted = _database.GetPdfBookmarks(session.FilePath);
+        foreach (var b in session.PendingBookmarks.ResolveEffectiveBookmarks(persisted))
         {
             BookmarkItems.Add(b);
         }
@@ -577,16 +578,35 @@ public sealed partial class MainWindow
     {
         if (sender is Button btn && btn.Tag is long id && _activePane.Session is { } session)
         {
-            _database.RemovePdfBookmark(id);
-            RefreshBookmarksList(session.FilePath);
+            if (session.PendingBookmarks.HasPendingChanges)
+            {
+                var persisted = _database.GetPdfBookmarks(session.FilePath);
+                session.PendingBookmarks.RemoveBookmark(persisted, id);
+            }
+            else
+            {
+                _database.RemovePdfBookmark(id);
+            }
+            RefreshBookmarksList(session);
         }
     }
 
     private void OnToggleBookmarkClick(object sender, RoutedEventArgs e)
     {
         if (_activePane.Session is not { } session) return;
-        bool added = _database.TogglePdfBookmark(session.FilePath, session.CurrentPageIndex);
-        RefreshBookmarksList(session.FilePath);
+
+        bool added;
+        if (session.PendingBookmarks.HasPendingChanges)
+        {
+            var persisted = _database.GetPdfBookmarks(session.FilePath);
+            added = session.PendingBookmarks.ToggleBookmark(session.FilePath, persisted, session.CurrentPageIndex);
+        }
+        else
+        {
+            added = _database.TogglePdfBookmark(session.FilePath, session.CurrentPageIndex);
+        }
+
+        RefreshBookmarksList(session);
         StatusText.Text = added ? $"🔖 Bookmarked page {session.CurrentPageIndex + 1}" : $"Removed bookmark on page {session.CurrentPageIndex + 1}";
     }
 
@@ -1627,6 +1647,7 @@ public sealed partial class MainWindow
         }
 
         var oldToNewMap = DatabaseService.BuildReorderPageMap(newOrder);
+        int oldTotal = session.TotalPages;
         session.DocumentHandle = newHandle;
         session.TotalPages = count;
         session.CurrentPageIndex = oldToNewMap.TryGetValue(session.CurrentPageIndex, out int mappedPage)
@@ -1637,9 +1658,8 @@ public sealed partial class MainWindow
         session.IsDirty = true;
         session.UndoStack.Clear();
         session.RedoStack.Clear();
-        _database.RemapPdfBookmarks(session.FilePath, oldToNewMap);
+        session.PendingBookmarks.ApplyPageMap(oldTotal, oldToNewMap);
         _pdfium.ClearThumbnailCache();
-        PersistTabReadingState(session);
 
         if (boundPrimary) await PrimaryPdfPane.LoadSessionAsync(session, _settings.ReadingMode);
         if (boundSecondary) await SecondaryPdfPane.LoadSessionAsync(session, _settings.ReadingMode);
@@ -1720,9 +1740,8 @@ public sealed partial class MainWindow
         session.IsDirty = true;
         session.UndoStack.Clear();
         session.RedoStack.Clear();
-        _database.RemapPdfBookmarks(session.FilePath, oldToNewMap);
+        session.PendingBookmarks.ApplyPageMap(oldTotal, oldToNewMap);
         _pdfium.ClearThumbnailCache();
-        PersistTabReadingState(session);
 
         if (boundPrimary) await PrimaryPdfPane.LoadSessionAsync(session, _settings.ReadingMode);
         if (boundSecondary) await SecondaryPdfPane.LoadSessionAsync(session, _settings.ReadingMode);
@@ -1738,6 +1757,10 @@ public sealed partial class MainWindow
     {
         if (_activePane.Session is not { DocumentHandle: not 0 } session) return;
 
+        bool boundPrimary = ReferenceEquals(session, _primaryTab);
+        bool boundSecondary = _isSplitView && ReferenceEquals(session, _secondaryTab);
+        bool clearedPanes = false;
+
         try
         {
             var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
@@ -1747,14 +1770,38 @@ public sealed partial class MainWindow
             var file = await picker.PickSingleFileAsync();
             if (file is null) return;
 
-            int insertAt = OrganizerItems.LastOrDefault(x => x.IsSelected == true)?.OriginalPageIndex + 1 ?? session.TotalPages;
+            int oldTotal = session.TotalPages;
+            int insertAt = Math.Clamp(
+                OrganizerItems.LastOrDefault(x => x.IsSelected == true)?.OriginalPageIndex + 1 ?? oldTotal,
+                0,
+                oldTotal);
+
+            if (boundPrimary) PrimaryPdfPane.ClearDocument();
+            if (boundSecondary) SecondaryPdfPane.ClearDocument();
+            if (!boundPrimary && !boundSecondary) _activePane.ClearDocument();
+            clearedPanes = true;
+
             int newTotal = await _pdfium.MergeExternalPdfAsync(session.DocumentHandle, file.Path, insertAt);
+            if (newTotal > oldTotal)
+            {
+                var oldToNewMap = DatabaseService.BuildInsertPageMap(oldTotal, insertAt, newTotal - oldTotal);
+                session.PendingBookmarks.ApplyPageMap(oldTotal, oldToNewMap);
+                if (oldToNewMap.TryGetValue(session.CurrentPageIndex, out int mappedPage))
+                {
+                    session.CurrentPageIndex = mappedPage;
+                }
+                session.UndoStack.Clear();
+                session.RedoStack.Clear();
+            }
 
             session.TotalPages = newTotal;
             session.IsDirty = true;
             _pdfium.ClearThumbnailCache();
 
-            await _activePane.LoadSessionAsync(session, _settings.ReadingMode);
+            if (boundPrimary) await PrimaryPdfPane.LoadSessionAsync(session, _settings.ReadingMode);
+            if (boundSecondary) await SecondaryPdfPane.LoadSessionAsync(session, _settings.ReadingMode);
+            if (!boundPrimary && !boundSecondary) await _activePane.LoadSessionAsync(session, _settings.ReadingMode);
+
             await RefreshSidebarForSessionAsync(session);
             SyncToolbarFromActivePane();
             OnOpenPageOrganizerClick(this, new RoutedEventArgs());
@@ -1762,6 +1809,12 @@ public sealed partial class MainWindow
         }
         catch (Exception ex)
         {
+            if (clearedPanes)
+            {
+                if (boundPrimary) await PrimaryPdfPane.LoadSessionAsync(session, _settings.ReadingMode);
+                if (boundSecondary) await SecondaryPdfPane.LoadSessionAsync(session, _settings.ReadingMode);
+                if (!boundPrimary && !boundSecondary) await _activePane.LoadSessionAsync(session, _settings.ReadingMode);
+            }
             StatusText.Text = $"Merge failed: {ex.Message}";
         }
     }

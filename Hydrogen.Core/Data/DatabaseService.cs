@@ -1611,8 +1611,93 @@ public sealed class DatabaseService
         return map;
     }
 
+    public static Dictionary<int, int> BuildInsertPageMap(int totalPages, int insertAtZeroBased, int insertedCount)
+    {
+        var map = new Dictionary<int, int>();
+        if (totalPages <= 0) return map;
+
+        int insertAt = Math.Clamp(insertAtZeroBased, 0, totalPages);
+        int delta = Math.Max(0, insertedCount);
+        for (int oldIndex = 0; oldIndex < totalPages; oldIndex++)
+        {
+            map[oldIndex] = oldIndex >= insertAt ? oldIndex + delta : oldIndex;
+        }
+        return map;
+    }
+
     /// <summary>
-    /// Atomically remaps or deletes PdfBookmarks rows for a file after page deletion or reordering.
+    /// Composes an existing disk-to-current page map with a new current-to-next step map.
+    /// When <paramref name="existingMap"/> is null, identity 0..previousPageCount-1 is assumed.
+    /// </summary>
+    public static Dictionary<int, int> ComposePageMap(
+        IReadOnlyDictionary<int, int>? existingMap,
+        int previousPageCount,
+        IReadOnlyDictionary<int, int> stepMap)
+    {
+        var composed = new Dictionary<int, int>();
+        if (existingMap is null)
+        {
+            foreach (var (oldPage, newPage) in stepMap)
+            {
+                if (oldPage >= 0 && oldPage < previousPageCount && newPage >= 0)
+                {
+                    composed[oldPage] = newPage;
+                }
+            }
+            return composed;
+        }
+
+        foreach (var (diskPage, curPage) in existingMap)
+        {
+            if (curPage >= 0 && stepMap.TryGetValue(curPage, out int nextPage) && nextPage >= 0)
+            {
+                composed[diskPage] = nextPage;
+            }
+        }
+        return composed;
+    }
+
+    /// <summary>
+    /// Projects bookmark entries through an old-to-new page index map without mutating the database.
+    /// Entries whose old PageIndex is absent from <paramref name="oldToNewPageIndex"/> are omitted.
+    /// Auto-generated titles ("Page N") are updated to match the new 1-based page number.
+    /// </summary>
+    public static List<PdfBookmarkEntry> ProjectBookmarks(
+        IEnumerable<PdfBookmarkEntry> bookmarks,
+        IReadOnlyDictionary<int, int> oldToNewPageIndex)
+    {
+        var remapped = new List<PdfBookmarkEntry>();
+        var seenNewPages = new HashSet<int>();
+        foreach (var row in bookmarks.OrderBy(b => b.PageIndex))
+        {
+            if (!oldToNewPageIndex.TryGetValue(row.PageIndex, out int newIndex) || newIndex < 0)
+            {
+                continue;
+            }
+            if (!seenNewPages.Add(newIndex))
+            {
+                continue;
+            }
+
+            string newTitle = string.Equals(row.Title, $"Page {row.PageIndex + 1}", StringComparison.OrdinalIgnoreCase)
+                ? $"Page {newIndex + 1}"
+                : row.Title;
+
+            remapped.Add(new PdfBookmarkEntry
+            {
+                Id = row.Id,
+                FilePath = row.FilePath,
+                PageIndex = newIndex,
+                Title = newTitle,
+                CreatedUtc = row.CreatedUtc
+            });
+        }
+
+        return remapped.OrderBy(r => r.PageIndex).ToList();
+    }
+
+    /// <summary>
+    /// Atomically remaps or deletes PdfBookmarks rows for a file after page deletion, reordering, or insertion.
     /// Bookmarks whose old PageIndex is absent from <paramref name="oldToNewPageIndex"/> are removed.
     /// Auto-generated titles ("Page N") are updated to match the new 1-based page number.
     /// </summary>
@@ -1625,12 +1710,12 @@ public sealed class DatabaseService
             using var connection = OpenConfiguredConnection();
             using var tx = connection.BeginTransaction();
 
-            var existing = new List<(int PageIndex, string Title, string CreatedUtc)>();
+            var existing = new List<PdfBookmarkEntry>();
             using (var selectCmd = connection.CreateCommand())
             {
                 selectCmd.Transaction = tx;
                 selectCmd.CommandText = """
-                    SELECT PageIndex, Title, CreatedUtc
+                    SELECT Id, FilePath, PageIndex, Title, CreatedUtc
                     FROM PdfBookmarks
                     WHERE FilePath = $path COLLATE NOCASE
                     ORDER BY PageIndex ASC;
@@ -1640,7 +1725,14 @@ public sealed class DatabaseService
                 using var reader = selectCmd.ExecuteReader();
                 while (reader.Read())
                 {
-                    existing.Add((reader.GetInt32(0), reader.GetString(1), reader.GetString(2)));
+                    existing.Add(new PdfBookmarkEntry
+                    {
+                        Id = reader.GetInt64(0),
+                        FilePath = reader.GetString(1),
+                        PageIndex = reader.GetInt32(2),
+                        Title = reader.GetString(3),
+                        CreatedUtc = reader.GetString(4)
+                    });
                 }
             }
 
@@ -1650,50 +1742,76 @@ public sealed class DatabaseService
                 return 0;
             }
 
-            var remapped = new List<(int NewPageIndex, string Title, string CreatedUtc)>();
-            var seenNewPages = new HashSet<int>();
-            foreach (var row in existing)
-            {
-                if (!oldToNewPageIndex.TryGetValue(row.PageIndex, out int newIndex) || newIndex < 0)
-                {
-                    continue;
-                }
-                if (!seenNewPages.Add(newIndex))
-                {
-                    continue;
-                }
-
-                string newTitle = string.Equals(row.Title, $"Page {row.PageIndex + 1}", StringComparison.OrdinalIgnoreCase)
-                    ? $"Page {newIndex + 1}"
-                    : row.Title;
-                remapped.Add((newIndex, newTitle, row.CreatedUtc));
-            }
-
-            using (var deleteCmd = connection.CreateCommand())
-            {
-                deleteCmd.Transaction = tx;
-                deleteCmd.CommandText = "DELETE FROM PdfBookmarks WHERE FilePath = $path COLLATE NOCASE;";
-                deleteCmd.Parameters.AddWithValue("$path", filePath);
-                deleteCmd.ExecuteNonQuery();
-            }
-
-            foreach (var row in remapped.OrderBy(r => r.NewPageIndex))
-            {
-                using var insertCmd = connection.CreateCommand();
-                insertCmd.Transaction = tx;
-                insertCmd.CommandText = """
-                    INSERT INTO PdfBookmarks (FilePath, PageIndex, Title, CreatedUtc)
-                    VALUES ($path, $page, $title, $created);
-                    """;
-                insertCmd.Parameters.AddWithValue("$path", filePath);
-                insertCmd.Parameters.AddWithValue("$page", row.NewPageIndex);
-                insertCmd.Parameters.AddWithValue("$title", row.Title);
-                insertCmd.Parameters.AddWithValue("$created", row.CreatedUtc);
-                insertCmd.ExecuteNonQuery();
-            }
-
+            var remapped = ProjectBookmarks(existing, oldToNewPageIndex);
+            ReplacePdfBookmarksInTransaction(connection, tx, filePath, remapped);
             tx.Commit();
             return remapped.Count;
+        }
+    }
+
+    /// <summary>
+    /// Atomically replaces all PdfBookmarks rows for a file (used when pending in-tab bookmark edits
+    /// are committed alongside a successful PDF save).
+    /// </summary>
+    public int ReplacePdfBookmarks(string filePath, IReadOnlyList<PdfBookmarkEntry> bookmarks)
+    {
+        if (string.IsNullOrWhiteSpace(filePath)) return 0;
+
+        lock (_writeLock)
+        {
+            using var connection = OpenConfiguredConnection();
+            using var tx = connection.BeginTransaction();
+
+            var deduped = new List<PdfBookmarkEntry>();
+            var seenPages = new HashSet<int>();
+            foreach (var row in bookmarks.OrderBy(b => b.PageIndex))
+            {
+                if (row.PageIndex < 0 || !seenPages.Add(row.PageIndex))
+                {
+                    continue;
+                }
+                deduped.Add(new PdfBookmarkEntry
+                {
+                    FilePath = filePath,
+                    PageIndex = row.PageIndex,
+                    Title = string.IsNullOrWhiteSpace(row.Title) ? $"Page {row.PageIndex + 1}" : row.Title.Trim(),
+                    CreatedUtc = string.IsNullOrWhiteSpace(row.CreatedUtc) ? DateTime.UtcNow.ToString("O") : row.CreatedUtc
+                });
+            }
+
+            ReplacePdfBookmarksInTransaction(connection, tx, filePath, deduped);
+            tx.Commit();
+            return deduped.Count;
+        }
+    }
+
+    private static void ReplacePdfBookmarksInTransaction(
+        SqliteConnection connection,
+        SqliteTransaction tx,
+        string filePath,
+        IReadOnlyList<PdfBookmarkEntry> rows)
+    {
+        using (var deleteCmd = connection.CreateCommand())
+        {
+            deleteCmd.Transaction = tx;
+            deleteCmd.CommandText = "DELETE FROM PdfBookmarks WHERE FilePath = $path COLLATE NOCASE;";
+            deleteCmd.Parameters.AddWithValue("$path", filePath);
+            deleteCmd.ExecuteNonQuery();
+        }
+
+        foreach (var row in rows.OrderBy(r => r.PageIndex))
+        {
+            using var insertCmd = connection.CreateCommand();
+            insertCmd.Transaction = tx;
+            insertCmd.CommandText = """
+                INSERT INTO PdfBookmarks (FilePath, PageIndex, Title, CreatedUtc)
+                VALUES ($path, $page, $title, $created);
+                """;
+            insertCmd.Parameters.AddWithValue("$path", filePath);
+            insertCmd.Parameters.AddWithValue("$page", row.PageIndex);
+            insertCmd.Parameters.AddWithValue("$title", row.Title);
+            insertCmd.Parameters.AddWithValue("$created", row.CreatedUtc);
+            insertCmd.ExecuteNonQuery();
         }
     }
 

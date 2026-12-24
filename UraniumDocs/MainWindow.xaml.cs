@@ -668,6 +668,7 @@ public sealed partial class MainWindow : Window
 
     private async Task CloseTabAsync(PdfTabSession tab, bool bypassDirtyPrompt = false)
     {
+        bool discardedChanges = false;
         if (!bypassDirtyPrompt && tab.IsDirty)
         {
             var choice = await PromptSaveDirtyTabAsync(tab);
@@ -677,20 +678,30 @@ public sealed partial class MainWindow : Window
                 bool saved = await SaveDocumentAsync(tab);
                 if (!saved) return;
             }
+            else
+            {
+                discardedChanges = true;
+                tab.PendingBookmarks.Clear();
+                tab.SkipReadingStatePersist = true;
+            }
         }
 
-        PersistTabReadingState(tab);
+        if (!discardedChanges && !tab.SkipReadingStatePersist)
+        {
+            PersistTabReadingState(tab);
+        }
 
+        var savedState = discardedChanges ? _database.GetPdfReadingState(tab.FilePath) : null;
         _closedTabs.Push(new ClosedPdfTabEntry
         {
             FilePath = tab.FilePath,
             Title = tab.Title,
-            CurrentPageIndex = tab.CurrentPageIndex,
-            ScrollOffsetY = tab.ScrollOffsetY,
-            ScrollOffsetRatio = tab.ScrollOffsetRatio,
-            ZoomPercent = tab.ZoomPercent,
-            ZoomMode = tab.ZoomMode,
-            TotalPages = tab.TotalPages
+            CurrentPageIndex = savedState?.LastPageIndex ?? tab.CurrentPageIndex,
+            ScrollOffsetY = savedState?.ScrollOffsetY ?? tab.ScrollOffsetY,
+            ScrollOffsetRatio = savedState?.ScrollOffsetRatio ?? tab.ScrollOffsetRatio,
+            ZoomPercent = savedState?.ZoomPercent ?? tab.ZoomPercent,
+            ZoomMode = savedState?.ZoomMode ?? tab.ZoomMode,
+            TotalPages = savedState?.TotalPages ?? tab.TotalPages
         });
         UpdateReopenButtonVisibility();
 
@@ -739,7 +750,10 @@ public sealed partial class MainWindow : Window
 
     private void PersistTabReadingState(PdfTabSession tab)
     {
-        if (string.IsNullOrWhiteSpace(tab.FilePath)) return;
+        if (string.IsNullOrWhiteSpace(tab.FilePath) || tab.SkipReadingStatePersist || tab.PendingBookmarks.HasPendingPageMap)
+        {
+            return;
+        }
 
         _database.SavePdfReadingState(new PdfReadingState
         {
@@ -1597,7 +1611,9 @@ public sealed partial class MainWindow : Window
                 }
                 else
                 {
+                    tab.PendingBookmarks.Clear();
                     tab.IsDirty = false;
+                    tab.SkipReadingStatePersist = true;
                     DeleteTabTempSnapshot(tab);
                 }
             }
@@ -1617,7 +1633,10 @@ public sealed partial class MainWindow : Window
         _ipcServer.Dispose();
         foreach (var tab in Tabs)
         {
-            PersistTabReadingState(tab);
+            if (!tab.SkipReadingStatePersist)
+            {
+                PersistTabReadingState(tab);
+            }
             if (tab.DocumentHandle != IntPtr.Zero)
             {
                 PdfiumNative.FPDF_CloseDocument(tab.DocumentHandle);
@@ -1979,7 +1998,9 @@ public sealed partial class MainWindow : Window
             if (moveErr is not null) throw moveErr;
 
             DeleteTabTempSnapshot(tab);
+            tab.PendingBookmarks.CommitToDatabase(_database, tab.FilePath);
             tab.IsDirty = false;
+            tab.SkipReadingStatePersist = false;
             tab.UndoStack.Clear();
             tab.RedoStack.Clear();
             _pdfium.ClearThumbnailCache();
@@ -1994,6 +2015,7 @@ public sealed partial class MainWindow : Window
             tab.ZoomPercent = savedZoom;
             tab.ZoomMode = savedZoomMode;
             tab.IsSleeping = false;
+            PersistTabReadingState(tab);
 
             if (boundPrimary) await PrimaryPdfPane.LoadSessionAsync(tab, _settings.ReadingMode);
             if (boundSecondary) await SecondaryPdfPane.LoadSessionAsync(tab, _settings.ReadingMode);
