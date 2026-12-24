@@ -1,0 +1,450 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Hydrogen.Controls.ExplorerPaneView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:vm="using:Hydrogen.ViewModels">
+
+    <Border
+        x:Name="PaneBorder"
+        AllowDrop="True"
+        DragOver="OnPaneDragOver"
+        Drop="OnPaneDrop"
+        PointerPressed="OnPanePointerPressed"
+        BorderThickness="1"
+        BorderBrush="Transparent"
+        CornerRadius="8"
+        Padding="8,6">
+        <Grid RowSpacing="8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- Compact Pane Header (visible when Split View is active) -->
+            <Border
+                x:Name="SplitPaneHeader"
+                Grid.Row="0"
+                Visibility="Collapsed"
+                Background="{x:Bind Theme.ToolbarBackground, Mode=OneWay}"
+                BorderBrush="{x:Bind Theme.BorderBrush, Mode=OneWay}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="10,5">
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2">
+                        <Button Style="{StaticResource CompactIconButtonStyle}" Padding="5,3" MinWidth="26" MinHeight="26" Click="OnPaneBackClick">
+                            <FontIcon Glyph="&#xE72B;" FontSize="11" Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                        </Button>
+                        <Button Style="{StaticResource CompactIconButtonStyle}" Padding="5,3" MinWidth="26" MinHeight="26" Click="OnPaneUpClick">
+                            <FontIcon Glyph="&#xE74A;" FontSize="11" Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                        </Button>
+                    </StackPanel>
+                    <TextBlock
+                        x:Name="SplitPanePathText"
+                        Grid.Column="1"
+                        Text="This PC"
+                        FontSize="12"
+                        FontWeight="SemiBold"
+                        TextTrimming="CharacterEllipsis"
+                        VerticalAlignment="Center"
+                        Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                    <TextBlock
+                        x:Name="SplitPaneCountText"
+                        Grid.Column="2"
+                        Text=""
+                        FontSize="11"
+                        VerticalAlignment="Center"
+                        Foreground="{x:Bind Theme.MutedText, Mode=OneWay}" />
+                </Grid>
+            </Border>
+
+            <!-- Main Content Stack (Optional Classic Home Dashboard + File Grid/List) -->
+            <Grid Grid.Row="1" RowSpacing="10">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- Classic Mode Home Dashboard (Only on This PC in Classic Layout) -->
+                <Border
+                    x:Name="HomeDashboardPanel"
+                    Grid.Row="0"
+                    Visibility="Collapsed"
+                    Background="{x:Bind Theme.CardBackground, Mode=OneWay}"
+                    BorderBrush="{x:Bind Theme.BorderBrush, Mode=OneWay}"
+                    BorderThickness="1"
+                    CornerRadius="12">
+                    <Grid>
+                        <Border Background="{x:Bind Theme.CardSheenBrush, Mode=OneWay}" CornerRadius="11" IsHitTestVisible="False" />
+                        <Border Height="1" VerticalAlignment="Top" Background="{x:Bind Theme.SpecularRimBrush, Mode=OneWay}" CornerRadius="11,11,0,0" IsHitTestVisible="False" Opacity="0.55" />
+                        <StackPanel Spacing="10" Padding="14,12">
+                            <Grid>
+                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE80F;" FontSize="13" Foreground="{x:Bind Theme.AccentBrush, Mode=OneWay}" />
+                                    <TextBlock
+                                        Text="Home Dashboard • Study Vaults &amp; Recent"
+                                        FontSize="12.5"
+                                        FontWeight="SemiBold"
+                                        Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                                </StackPanel>
+                                <Border
+                                    HorizontalAlignment="Right"
+                                    Background="{x:Bind Theme.BadgeBackground, Mode=OneWay}"
+                                    CornerRadius="999"
+                                    Padding="8,2">
+                                    <TextBlock
+                                        Text="Alt+Space Spotlight"
+                                        FontSize="10.5"
+                                        FontWeight="SemiBold"
+                                        Foreground="{x:Bind Theme.BadgeText, Mode=OneWay}" />
+                                </Border>
+                            </Grid>
+
+                            <!-- Quick Study Vault Chips -->
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <Button Tag="Physics" Click="OnQuickVaultClick" CornerRadius="999" Padding="11,5" Background="{x:Bind Theme.SurfaceBackground, Mode=OneWay}" BorderBrush="{x:Bind Theme.BorderBrush, Mode=OneWay}" BorderThickness="1">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="&#xE945;" FontSize="12" Foreground="{x:Bind Theme.AccentBrush, Mode=OneWay}" />
+                                        <TextBlock Text="Physics" FontSize="11.5" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Tag="Chemistry" Click="OnQuickVaultClick" CornerRadius="999" Padding="11,5" Background="{x:Bind Theme.SurfaceBackground, Mode=OneWay}" BorderBrush="{x:Bind Theme.BorderBrush, Mode=OneWay}" BorderThickness="1">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="&#xE946;" FontSize="12" Foreground="{x:Bind Theme.AccentBrush, Mode=OneWay}" />
+                                        <TextBlock Text="Chemistry" FontSize="11.5" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Tag="Maths" Click="OnQuickVaultClick" CornerRadius="999" Padding="11,5" Background="{x:Bind Theme.SurfaceBackground, Mode=OneWay}" BorderBrush="{x:Bind Theme.BorderBrush, Mode=OneWay}" BorderThickness="1">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="&#xE8EF;" FontSize="12" Foreground="{x:Bind Theme.AccentBrush, Mode=OneWay}" />
+                                        <TextBlock Text="Maths" FontSize="11.5" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Tag="Board\Hindi" Click="OnQuickVaultClick" CornerRadius="999" Padding="11,5" Background="{x:Bind Theme.SurfaceBackground, Mode=OneWay}" BorderBrush="{x:Bind Theme.BorderBrush, Mode=OneWay}" BorderThickness="1">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="&#xE82D;" FontSize="12" Foreground="{x:Bind Theme.AccentBrush, Mode=OneWay}" />
+                                        <TextBlock Text="Board / Hindi" FontSize="11.5" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+
+                        <!-- Recent Files + Latest Screenshots -->
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Column="0" Spacing="4">
+                                <TextBlock Text="Recent Files" FontSize="11" FontWeight="SemiBold" Foreground="{x:Bind Theme.MutedText, Mode=OneWay}" />
+                                <ItemsControl x:Name="RecentFilesList">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:FileItemViewModel">
+                                            <Button
+                                                Click="OnDashboardItemClick"
+                                                HorizontalAlignment="Stretch"
+                                                HorizontalContentAlignment="Left"
+                                                Background="Transparent"
+                                                BorderThickness="0"
+                                                Padding="6,3"
+                                                CornerRadius="5">
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <FontIcon Grid.Column="0" Glyph="{x:Bind Glyph}" FontSize="12" Foreground="{x:Bind Theme.AccentBrush, Mode=OneWay}" />
+                                                    <TextBlock Grid.Column="1" Text="{x:Bind Name}" FontSize="11.5" TextTrimming="CharacterEllipsis" Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                                                    <TextBlock Grid.Column="2" Text="{x:Bind SizeDisplay}" FontSize="10.5" Foreground="{x:Bind Theme.MutedText, Mode=OneWay}" />
+                                                </Grid>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="1" Spacing="4">
+                                <TextBlock Text="Latest Screenshots" FontSize="11" FontWeight="SemiBold" Foreground="{x:Bind Theme.MutedText, Mode=OneWay}" />
+                                <ItemsControl x:Name="LatestScreenshotsList">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:FileItemViewModel">
+                                            <Button
+                                                Click="OnDashboardItemClick"
+                                                HorizontalAlignment="Stretch"
+                                                HorizontalContentAlignment="Left"
+                                                Background="Transparent"
+                                                BorderThickness="0"
+                                                Padding="6,3"
+                                                CornerRadius="5">
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <FontIcon Grid.Column="0" Glyph="{x:Bind Glyph}" FontSize="12" Foreground="{x:Bind Theme.AccentBrush, Mode=OneWay}" />
+                                                    <TextBlock Grid.Column="1" Text="{x:Bind Name}" FontSize="11.5" TextTrimming="CharacterEllipsis" Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                                                    <TextBlock Grid.Column="2" Text="{x:Bind ModifiedDisplay}" FontSize="10.5" Foreground="{x:Bind Theme.MutedText, Mode=OneWay}" />
+                                                </Grid>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Grid>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Virtualized File Grid + List -->
+                <Grid Grid.Row="1">
+                    <GridView
+                        x:Name="FilesGridView"
+                        ItemsSource="{x:Bind FilteredItems}"
+                        SelectionMode="Extended"
+                        CanDragItems="True"
+                        DragItemsStarting="OnFilesDragItemsStarting"
+                        ItemContainerStyle="{StaticResource HydrogenGridItemContainerStyle}"
+                        ContainerContentChanging="OnGridContainerContentChanging"
+                        DoubleTapped="OnFileItemDoubleTapped"
+                        RightTapped="OnFileItemRightTapped"
+                        SelectionChanged="OnFileSelectionChanged">
+                        <GridView.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <ItemsWrapGrid Orientation="Horizontal" Loaded="OnGridWrapPanelLoaded" />
+                            </ItemsPanelTemplate>
+                        </GridView.ItemsPanel>
+                        <GridView.ItemTemplate>
+                            <DataTemplate x:DataType="vm:FileItemViewModel">
+                                <Border
+                                    Background="{x:Bind Theme.CardBackground, Mode=OneWay}"
+                                    BorderBrush="{x:Bind Theme.BorderBrush, Mode=OneWay}"
+                                    BorderThickness="1"
+                                    CornerRadius="11"
+                                    PointerEntered="OnCardPointerEntered"
+                                    PointerExited="OnCardPointerExited">
+                                    <Grid>
+                                        <Border Background="{x:Bind Theme.CardSheenBrush, Mode=OneWay}" CornerRadius="10" IsHitTestVisible="False" />
+                                        <Grid RowSpacing="5" Padding="9">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="*" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+
+                                        <!-- Thumbnail + Color Tag Dots -->
+                                        <Grid Grid.Row="0" CornerRadius="6">
+                                            <FontIcon
+                                                x:Name="FallbackIcon"
+                                                Glyph="{x:Bind Glyph}"
+                                                FontSize="{x:Bind Metrics.GridFallbackGlyphSize, Mode=OneWay}"
+                                                Foreground="{x:Bind Theme.AccentBrush, Mode=OneWay}"
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center" />
+                                            <Image
+                                                x:Name="ThumbImage"
+                                                Visibility="Collapsed"
+                                                Stretch="Uniform"
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center" />
+
+                                            <!-- Color Tag Dots overlay -->
+                                            <StackPanel
+                                                Orientation="Horizontal"
+                                                Spacing="3"
+                                                HorizontalAlignment="Right"
+                                                VerticalAlignment="Top"
+                                                Margin="2">
+                                                <Ellipse Width="8" Height="8" Fill="{x:Bind Tag1Brush, Mode=OneWay}" Visibility="{x:Bind Tag1Visibility, Mode=OneWay}" />
+                                                <Ellipse Width="8" Height="8" Fill="{x:Bind Tag2Brush, Mode=OneWay}" Visibility="{x:Bind Tag2Visibility, Mode=OneWay}" />
+                                                <Ellipse Width="8" Height="8" Fill="{x:Bind Tag3Brush, Mode=OneWay}" Visibility="{x:Bind Tag3Visibility, Mode=OneWay}" />
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <!-- Filename -->
+                                        <TextBlock
+                                            Grid.Row="1"
+                                            Text="{x:Bind Name}"
+                                            FontSize="{x:Bind Metrics.BodyFontSize, Mode=OneWay}"
+                                            FontWeight="Medium"
+                                            Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}"
+                                            TextTrimming="CharacterEllipsis"
+                                            MaxLines="1"
+                                            HorizontalAlignment="Center"
+                                            ToolTipService.ToolTip="{x:Bind Name}" />
+
+                                        <!-- Type Badge + Normal File Size -->
+                                        <Grid Grid.Row="2" ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border
+                                                Grid.Column="0"
+                                                Visibility="{x:Bind BadgeVisibility}"
+                                             Background="{x:Bind Theme.BadgeBackground, Mode=OneWay}"
+                                                CornerRadius="999"
+                                                Padding="6,1">
+                                                <TextBlock
+                                                    Text="{x:Bind TypeBadge}"
+                                                    FontSize="10"
+                                                    FontWeight="SemiBold"
+                                                    Foreground="{x:Bind Theme.BadgeText, Mode=OneWay}" />
+                                            </Border>
+                                            <TextBlock
+                                                Grid.Column="1"
+                                                Visibility="{x:Bind SizeVisibility}"
+                                                Text="{x:Bind SizeDisplay}"
+                                                FontSize="{x:Bind Metrics.SmallFontSize, Mode=OneWay}"
+                                                Foreground="{x:Bind Theme.MutedText, Mode=OneWay}"
+                                                TextTrimming="CharacterEllipsis"
+                                                HorizontalAlignment="Right"
+                                                VerticalAlignment="Center" />
+                                        </Grid>
+
+                                        <!-- Drive Storage Bar + Full Free Space Text (Drive cards only) -->
+                                        <StackPanel
+                                            Grid.Row="3"
+                                            Spacing="3"
+                                            Visibility="{x:Bind DriveBarVisibility}">
+                                            <ProgressBar
+                                                Value="{x:Bind DriveUsedPercent}"
+                                                Maximum="100"
+                                                Height="4"
+                                                Foreground="{x:Bind Theme.AccentBrush, Mode=OneWay}" />
+                                            <TextBlock
+                                                Text="{x:Bind SizeDisplay}"
+                                                FontSize="10.5"
+                                                Foreground="{x:Bind Theme.MutedText, Mode=OneWay}"
+                                                TextTrimming="CharacterEllipsis"
+                                                MaxLines="1"
+                                                ToolTipService.ToolTip="{x:Bind SizeDisplay}" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </GridView.ItemTemplate>
+                    </GridView>
+
+                    <ListView
+                        x:Name="FilesListView"
+                        Visibility="Collapsed"
+                        ItemsSource="{x:Bind FilteredItems}"
+                        SelectionMode="Extended"
+                        CanDragItems="True"
+                        DragItemsStarting="OnFilesDragItemsStarting"
+                        ItemContainerStyle="{StaticResource HydrogenListItemContainerStyle}"
+                        ContainerContentChanging="OnListContainerContentChanging"
+                        DoubleTapped="OnFileItemDoubleTapped"
+                        RightTapped="OnFileItemRightTapped"
+                        SelectionChanged="OnFileSelectionChanged">
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="vm:FileItemViewModel">
+                                <Border
+                                    Background="{x:Bind Theme.CardBackground, Mode=OneWay}"
+                                    BorderBrush="{x:Bind Theme.BorderBrush, Mode=OneWay}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    MinHeight="{x:Bind Metrics.ListRowHeight, Mode=OneWay}"
+                                    PointerEntered="OnCardPointerEntered"
+                                    PointerExited="OnCardPointerExited">
+                                    <Grid Padding="10,4">
+                                        <Grid ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="150" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <Grid
+                                            Grid.Column="0"
+                                            Width="{x:Bind Metrics.ListThumbBoxSize, Mode=OneWay}"
+                                            Height="{x:Bind Metrics.ListThumbBoxSize, Mode=OneWay}"
+                                            VerticalAlignment="Center">
+                                            <FontIcon
+                                                x:Name="FallbackIcon"
+                                                Glyph="{x:Bind Glyph}"
+                                                FontSize="18"
+                                                Foreground="{x:Bind Theme.AccentBrush, Mode=OneWay}"
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center" />
+                                            <Image
+                                                x:Name="ThumbImage"
+                                                Visibility="Collapsed"
+                                                Stretch="Uniform"
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center" />
+                                        </Grid>
+
+                                        <TextBlock
+                                            Grid.Column="1"
+                                            Text="{x:Bind Name}"
+                                            FontSize="{x:Bind Metrics.BodyFontSize, Mode=OneWay}"
+                                            Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}"
+                                            TextTrimming="CharacterEllipsis"
+                                            VerticalAlignment="Center" />
+
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                                            <Ellipse Width="8" Height="8" Fill="{x:Bind Tag1Brush, Mode=OneWay}" Visibility="{x:Bind Tag1Visibility, Mode=OneWay}" />
+                                            <Ellipse Width="8" Height="8" Fill="{x:Bind Tag2Brush, Mode=OneWay}" Visibility="{x:Bind Tag2Visibility, Mode=OneWay}" />
+                                            <Ellipse Width="8" Height="8" Fill="{x:Bind Tag3Brush, Mode=OneWay}" Visibility="{x:Bind Tag3Visibility, Mode=OneWay}" />
+                                        </StackPanel>
+
+                                        <Border
+                                            Grid.Column="3"
+                                            Visibility="{x:Bind BadgeVisibility}"
+                                            Background="{x:Bind Theme.BadgeBackground, Mode=OneWay}"
+                                            CornerRadius="999"
+                                            Padding="7,2"
+                                            VerticalAlignment="Center">
+                                            <TextBlock
+                                                Text="{x:Bind TypeBadge}"
+                                                FontSize="10"
+                                                FontWeight="SemiBold"
+                                                Foreground="{x:Bind Theme.BadgeText, Mode=OneWay}" />
+                                        </Border>
+
+                                        <TextBlock
+                                            Grid.Column="4"
+                                            Text="{x:Bind SizeDisplay}"
+                                            FontSize="{x:Bind Metrics.SmallFontSize, Mode=OneWay}"
+                                            Foreground="{x:Bind Theme.MutedText, Mode=OneWay}"
+                                            HorizontalAlignment="Right"
+                                            TextTrimming="CharacterEllipsis"
+                                            VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+
+                    <StackPanel
+                        x:Name="EmptyStatePanel"
+                        Visibility="Collapsed"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Spacing="8">
+                        <FontIcon Glyph="&#xE8B7;" FontSize="42" Foreground="{x:Bind Theme.MutedText, Mode=OneWay}" />
+                        <TextBlock
+                            x:Name="EmptyStateText"
+                            Text="This folder is empty"
+                            FontSize="14"
+                            Foreground="{x:Bind Theme.MutedText, Mode=OneWay}" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </Grid>
+    </Border>
+</UserControl>

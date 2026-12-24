@@ -1,0 +1,2326 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="hydrogen-blue">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HYDROGEN — File Explorer</title>
+
+  <!-- Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <style>
+    /* =====================================================================
+       1. HYDROGEN DESIGN TOKENS & 7 CURATED THEMES
+       ===================================================================== */
+    :root {
+      --font-scale: 100%;
+      --glass-blur: 24px;
+      --blue-glow: 0.6;
+
+      /* Default: Hydrogen Blue */
+      --bg-base: #060b18;
+      --orb-1: rgba(37, 99, 235, 0.52);
+      --orb-2: rgba(14, 165, 233, 0.42);
+      --orb-3: rgba(99, 102, 241, 0.34);
+      --glass-surface: rgba(12, 20, 38, 0.62);
+      --glass-surface-strong: rgba(12, 20, 38, 0.88);
+      --glass-card: rgba(24, 36, 62, 0.48);
+      --glass-card-hover: rgba(38, 54, 88, 0.62);
+      --glass-border: rgba(255, 255, 255, 0.13);
+      --glass-border-strong: rgba(255, 255, 255, 0.24);
+      --text-primary: #f8fafc;
+      --text-secondary: #94a3b8;
+      --text-muted: #64748b;
+      --accent: #3b82f6;
+      --shadow-glass: 0 18px 48px -12px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.13);
+    }
+
+    [data-theme="macos-frost"] {
+      --bg-base: #e8eef7;
+      --orb-1: rgba(59, 130, 246, 0.28);
+      --orb-2: rgba(14, 165, 233, 0.24);
+      --orb-3: rgba(168, 85, 247, 0.18);
+      --glass-surface: rgba(255, 255, 255, 0.7);
+      --glass-surface-strong: rgba(255, 255, 255, 0.9);
+      --glass-card: rgba(255, 255, 255, 0.64);
+      --glass-card-hover: rgba(255, 255, 255, 0.9);
+      --glass-border: rgba(15, 23, 42, 0.11);
+      --glass-border-strong: rgba(15, 23, 42, 0.22);
+      --text-primary: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --accent: #2563eb;
+      --shadow-glass: 0 14px 36px -8px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+    }
+
+    [data-theme="midnight-obsidian"] {
+      --bg-base: #090a0f;
+      --orb-1: rgba(71, 85, 105, 0.35);
+      --orb-2: rgba(59, 130, 246, 0.25);
+      --orb-3: rgba(30, 41, 59, 0.45);
+      --glass-surface: rgba(16, 18, 26, 0.72);
+      --glass-surface-strong: rgba(16, 18, 26, 0.92);
+      --glass-card: rgba(26, 30, 42, 0.58);
+      --glass-card-hover: rgba(38, 44, 60, 0.7);
+      --glass-border: rgba(255, 255, 255, 0.1);
+      --glass-border-strong: rgba(255, 255, 255, 0.2);
+      --text-primary: #f1f5f9;
+      --text-secondary: #94a3b8;
+      --text-muted: #64748b;
+      --accent: #60a5fa;
+      --shadow-glass: 0 18px 46px -10px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+    }
+
+    [data-theme="deep-cosmos"] {
+      --bg-base: #0b0618;
+      --orb-1: rgba(139, 92, 246, 0.5);
+      --orb-2: rgba(59, 130, 246, 0.4);
+      --orb-3: rgba(236, 72, 153, 0.28);
+      --glass-surface: rgba(20, 12, 42, 0.64);
+      --glass-surface-strong: rgba(22, 14, 48, 0.88);
+      --glass-card: rgba(38, 25, 72, 0.48);
+      --glass-card-hover: rgba(56, 38, 102, 0.62);
+      --glass-border: rgba(216, 180, 254, 0.16);
+      --glass-border-strong: rgba(216, 180, 254, 0.28);
+      --text-primary: #faf5ff;
+      --text-secondary: #c4b5fd;
+      --text-muted: #8b7aa8;
+      --accent: #8b5cf6;
+      --shadow-glass: 0 16px 42px -8px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    }
+
+    [data-theme="emerald-focus"] {
+      --bg-base: #041511;
+      --orb-1: rgba(16, 185, 129, 0.44);
+      --orb-2: rgba(6, 182, 212, 0.34);
+      --orb-3: rgba(52, 211, 153, 0.24);
+      --glass-surface: rgba(6, 34, 28, 0.64);
+      --glass-surface-strong: rgba(6, 34, 28, 0.88);
+      --glass-card: rgba(12, 54, 44, 0.5);
+      --glass-card-hover: rgba(18, 72, 58, 0.64);
+      --glass-border: rgba(167, 243, 208, 0.15);
+      --glass-border-strong: rgba(167, 243, 208, 0.26);
+      --text-primary: #ecfdf5;
+      --text-secondary: #a7f3d0;
+      --text-muted: #6ee7b7;
+      --accent: #10b981;
+      --shadow-glass: 0 16px 40px -8px rgba(0, 0, 0, 0.54), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+    }
+
+    [data-theme="warm-paper"] {
+      --bg-base: #f4eee1;
+      --orb-1: rgba(245, 158, 11, 0.22);
+      --orb-2: rgba(234, 88, 12, 0.15);
+      --orb-3: rgba(59, 130, 246, 0.14);
+      --glass-surface: rgba(253, 249, 240, 0.76);
+      --glass-surface-strong: rgba(253, 249, 240, 0.94);
+      --glass-card: rgba(255, 252, 245, 0.74);
+      --glass-card-hover: rgba(255, 252, 245, 0.96);
+      --glass-border: rgba(120, 53, 15, 0.14);
+      --glass-border-strong: rgba(120, 53, 15, 0.24);
+      --text-primary: #292524;
+      --text-secondary: #57534e;
+      --text-muted: #78716c;
+      --accent: #d97706;
+      --shadow-glass: 0 12px 32px -8px rgba(120, 53, 15, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.84);
+    }
+
+    [data-theme="pure-oled"] {
+      --bg-base: #000000;
+      --orb-1: rgba(59, 130, 246, 0.2);
+      --orb-2: rgba(14, 165, 233, 0.15);
+      --orb-3: rgba(99, 102, 241, 0.12);
+      --glass-surface: rgba(8, 8, 10, 0.84);
+      --glass-surface-strong: rgba(10, 10, 13, 0.96);
+      --glass-card: rgba(18, 18, 22, 0.78);
+      --glass-card-hover: rgba(30, 30, 36, 0.9);
+      --glass-border: rgba(255, 255, 255, 0.12);
+      --glass-border-strong: rgba(255, 255, 255, 0.24);
+      --text-primary: #ffffff;
+      --text-secondary: #a1a1aa;
+      --text-muted: #71717a;
+      --accent: #38bdf8;
+      --shadow-glass: 0 14px 36px -8px rgba(0, 0, 0, 0.92), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    }
+
+    html {
+      font-size: var(--font-scale);
+      transition: font-size 0.15s ease;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'SF Pro Display', system-ui, sans-serif;
+      background-color: var(--bg-base);
+      color: var(--text-primary);
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .font-mono-code { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace; }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+
+    /* Ambient Orbs + Controllable Blue Glow */
+    #ambient-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      overflow: hidden;
+      pointer-events: none;
+      background: var(--bg-base);
+      transition: background 0.35s ease;
+    }
+    .ambient-orb {
+      position: absolute;
+      border-radius: 9999px;
+      filter: blur(95px);
+      animation: orbFloat 20s ease-in-out infinite alternate;
+      will-change: transform;
+    }
+    .orb-1 { width: 44vw; height: 44vw; top: -14%; left: -8%; background: var(--orb-1); }
+    .orb-2 { width: 38vw; height: 38vw; bottom: -16%; right: -6%; background: var(--orb-2); animation-delay: -6s; }
+    .orb-3 { width: 30vw; height: 30vw; top: 34%; left: 42%; background: var(--orb-3); animation-delay: -12s; }
+
+    #blue-glow-layer {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      pointer-events: none;
+      opacity: var(--blue-glow);
+      background:
+        radial-gradient(circle at 16% 20%, rgba(37, 99, 235, 0.58) 0%, transparent 52%),
+        radial-gradient(circle at 84% 80%, rgba(14, 165, 233, 0.48) 0%, transparent 55%),
+        linear-gradient(135deg, rgba(29, 78, 216, 0.24) 0%, rgba(56, 189, 248, 0.12) 100%);
+      transition: opacity 0.12s linear;
+    }
+
+    @keyframes orbFloat {
+      0% { transform: translate(0, 0) scale(1); }
+      50% { transform: translate(2.5%, 3%) scale(1.06); }
+      100% { transform: translate(-2%, -2.5%) scale(0.96); }
+    }
+
+    body.low-ram-mode .ambient-orb { animation: none !important; filter: blur(36px); }
+    body.low-ram-mode .glass-panel,
+    body.low-ram-mode .glass-card,
+    body.low-ram-mode .glass-modal {
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+    }
+
+    /* Liquid Glass Surfaces */
+    .glass-panel {
+      background: var(--glass-surface);
+      backdrop-filter: blur(var(--glass-blur)) saturate(165%);
+      -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(165%);
+      border-color: var(--glass-border);
+      box-shadow: var(--shadow-glass);
+    }
+    .glass-modal {
+      background: var(--glass-surface-strong);
+      backdrop-filter: blur(calc(var(--glass-blur) + 8px)) saturate(185%);
+      -webkit-backdrop-filter: blur(calc(var(--glass-blur) + 8px)) saturate(185%);
+      border: 1px solid var(--glass-border-strong);
+      box-shadow: 0 28px 70px -12px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    }
+    .glass-card {
+      background: var(--glass-card);
+      backdrop-filter: blur(calc(var(--glass-blur) * 0.65)) saturate(140%);
+      -webkit-backdrop-filter: blur(calc(var(--glass-blur) * 0.65)) saturate(140%);
+      border: 1px solid var(--glass-border);
+      transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+    .glass-card:hover {
+      background: var(--glass-card-hover);
+      border-color: var(--glass-border-strong);
+    }
+
+    /* Windows 11 Authentic Window Control Buttons */
+    .win-btn {
+      width: 44px;
+      height: 34px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-secondary);
+      transition: background-color 0.12s ease, color 0.12s ease;
+    }
+    .win-btn:hover {
+      background-color: rgba(255, 255, 255, 0.1);
+      color: var(--text-primary);
+    }
+    .win-btn-close:hover {
+      background-color: #e81123 !important;
+      color: #ffffff !important;
+    }
+
+    /* Floating Windowed Mode for Main Explorer */
+    #main-app-window {
+      transition: width 0.22s ease, height 0.22s ease, border-radius 0.22s ease, margin 0.22s ease, opacity 0.2s ease, transform 0.2s ease;
+    }
+    #main-app-window.windowed-mode {
+      width: min(1260px, 94vw);
+      height: min(760px, 88vh);
+      margin: auto;
+      border-radius: 18px;
+      border: 1px solid var(--glass-border-strong);
+    }
+    #main-app-window.maximized-mode {
+      width: 100vw;
+      height: 100vh;
+      margin: 0;
+      border-radius: 0;
+      border: none;
+    }
+
+    /* Marquee Rubber-Band Selection Box */
+    #marquee-box {
+      position: fixed;
+      z-index: 45;
+      pointer-events: none;
+      background: rgba(59, 130, 246, 0.22);
+      border: 1.5px solid rgba(96, 165, 250, 0.85);
+      border-radius: 6px;
+      backdrop-filter: blur(2px);
+    }
+
+    /* Resizable Left Sidebar Handle */
+    #sidebar-resizer {
+      width: 6px;
+      cursor: col-resize;
+      position: relative;
+      flex-shrink: 0;
+      border-radius: 999px;
+      transition: background-color 0.15s ease, box-shadow 0.15s ease;
+      z-index: 25;
+    }
+    #sidebar-resizer::after {
+      content: '';
+      position: absolute;
+      top: 12%;
+      bottom: 12%;
+      left: 2px;
+      width: 2px;
+      border-radius: 999px;
+      background: transparent;
+      transition: background-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    #sidebar-resizer:hover::after,
+    #sidebar-resizer.resizing::after {
+      background: rgba(56, 189, 248, 0.85);
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.85);
+    }
+    body.is-resizing-sidebar {
+      cursor: col-resize !important;
+      user-select: none !important;
+    }
+
+    .text-main { color: var(--text-primary); }
+    .text-sub { color: var(--text-secondary); }
+    .text-dim { color: var(--text-muted); }
+    .border-glass { border-color: var(--glass-border); }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.3); border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.55); }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    input[type="range"] { accent-color: var(--accent); cursor: pointer; }
+
+    @keyframes popIn {
+      from { opacity: 0; transform: scale(0.95) translateY(8px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
+    }
+    .animate-pop { animation: popIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+
+    @keyframes hudFade {
+      0% { opacity: 0; transform: translate(-50%, -50%) scale(0.88); }
+      18% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+      82% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+      100% { opacity: 0; transform: translate(-50%, -50%) scale(0.94); }
+    }
+    .animate-hud { animation: hudFade 0.9s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+
+    @keyframes toastIn {
+      from { opacity: 0; transform: translateY(12px) scale(0.96); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .animate-toast { animation: toastIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+  </style>
+</head>
+<body class="h-screen w-screen flex items-center justify-center select-none overflow-hidden">
+
+  <!-- Ambient Wallpaper & Controllable Blue Aura -->
+  <div id="ambient-bg">
+    <div class="ambient-orb orb-1"></div>
+    <div class="ambient-orb orb-2"></div>
+    <div class="ambient-orb orb-3"></div>
+  </div>
+  <div id="blue-glow-layer"></div>
+
+  <!-- Marquee Rubber-Band Selection Box -->
+  <div id="marquee-box" class="hidden"></div>
+
+  <!-- Floating Sidebar Width Indicator Pill -->
+  <div id="sidebar-width-pill" class="hidden fixed z-[95] glass-modal px-2.5 py-1 rounded-lg text-[11px] font-mono-code font-bold text-cyan-300 pointer-events-none">260px</div>
+
+  <!-- Visual Gesture Feedback HUD -->
+  <div id="gesture-hud" class="hidden fixed top-1/2 left-1/2 z-[95] glass-modal px-6 py-3.5 rounded-2xl flex items-center gap-3 pointer-events-none">
+    <i id="gesture-hud-icon" data-lucide="arrow-left" class="w-5 h-5 text-cyan-400"></i>
+    <span id="gesture-hud-text" class="text-sm font-bold tracking-wide text-main">Back</span>
+  </div>
+
+  <!-- Full-Window Drag & Drop Overlay -->
+  <div id="drag-overlay" class="hidden fixed inset-0 z-[80] items-center justify-center bg-blue-600/20 backdrop-blur-md border-4 border-dashed border-blue-400 m-3 rounded-3xl pointer-events-none">
+    <div class="glass-modal px-8 py-6 rounded-3xl flex flex-col items-center gap-3">
+      <div class="w-14 h-14 rounded-2xl bg-blue-500/20 text-blue-400 flex items-center justify-center">
+        <i data-lucide="upload-cloud" class="w-7 h-7"></i>
+      </div>
+      <div class="text-center">
+        <p class="text-base font-bold text-main">Drop Files or Photos into HYDROGEN</p>
+        <p class="text-xs text-sub mt-0.5">Images go straight to Screenshots &amp; Photos • Notes auto-sort into JEE folders</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== DESKTOP LAUNCHPAD (SHOWN AFTER EXIT APP) ==================== -->
+  <div id="desktop-launchpad" class="hidden fixed inset-0 z-[85] flex flex-col items-center justify-center p-6">
+    <div class="flex flex-col items-center gap-6 animate-pop">
+      <button onclick="relaunchHydrogen()" class="group flex flex-col items-center gap-3 p-6 rounded-3xl glass-modal hover:scale-105 transition-all cursor-pointer">
+        <div class="w-20 h-20 rounded-2xl bg-gradient-to-br from-blue-500 to-cyan-400 p-[2px] shadow-2xl shadow-blue-500/35">
+          <div class="w-full h-full rounded-[14px] bg-slate-950/90 flex items-center justify-center">
+            <svg viewBox="0 0 32 32" class="w-12 h-12" fill="none">
+              <ellipse cx="16" cy="16" rx="13" ry="6.5" stroke="#38bdf8" stroke-width="1.4" stroke-opacity="0.75" transform="rotate(-28 16 16)"/>
+              <circle cx="26.5" cy="10.5" r="2" fill="#38bdf8"/>
+              <path d="M11.5 9.5V22.5M20.5 9.5V22.5M11.5 16H20.5" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
+            </svg>
+          </div>
+        </div>
+        <div class="text-center">
+          <p class="text-base font-extrabold tracking-wide text-main">HYDROGEN Explorer</p>
+          <p class="text-xs text-sub mt-0.5">Click to relaunch workspace</p>
+        </div>
+      </button>
+      <p class="text-xs text-dim font-mono-code">HYDROGEN OS Desktop • All settings &amp; files saved locally</p>
+    </div>
+  </div>
+
+  <!-- ==================== MAIN HYDROGEN DESKTOP WINDOW ==================== -->
+  <div id="main-app-window" class="maximized-mode relative z-10 flex flex-col glass-panel overflow-hidden">
+
+    <!-- AUTHENTIC WINDOWS 11 TITLE BAR -->
+    <div id="main-titlebar" class="h-9 border-b border-glass bg-black/15 flex items-center justify-between pl-3.5 shrink-0">
+      <!-- Left: HYDROGEN Brand -->
+      <div class="flex items-center gap-2.5">
+        <div class="w-5 h-5 rounded-md bg-gradient-to-br from-blue-500 to-cyan-400 p-[1px] shrink-0">
+          <div class="w-full h-full rounded-[5px] bg-slate-950/90 flex items-center justify-center">
+            <svg viewBox="0 0 32 32" class="w-3.5 h-3.5" fill="none">
+              <ellipse cx="16" cy="16" rx="13" ry="6.5" stroke="#38bdf8" stroke-width="1.6" transform="rotate(-28 16 16)"/>
+              <path d="M11.5 9.5V22.5M20.5 9.5V22.5M11.5 16H20.5" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/>
+            </svg>
+          </div>
+        </div>
+        <span class="text-xs font-extrabold tracking-wider text-main">HYDROGEN</span>
+        <span class="text-[10px] font-medium text-dim hidden sm:inline">• HYDROGEN OS Explorer</span>
+      </div>
+
+      <!-- Right: Authentic Windows 11 Minimize / Maximize / Red-Hover Exit -->
+      <div class="flex items-center h-full">
+        <button onclick="minimizeMainApp()" class="win-btn" title="Minimize">
+          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor" stroke-width="1.2"/></svg>
+        </button>
+        <button id="main-max-btn" onclick="toggleMaximizeMainApp()" class="win-btn" title="Restore Down / Maximize">
+          <svg id="main-max-icon" width="10" height="10" viewBox="0 0 10 10" fill="none"><rect x="1" y="1" width="8" height="8" stroke="currentColor" stroke-width="1.2"/></svg>
+        </button>
+        <button onclick="openExitModal()" class="win-btn win-btn-close" title="Exit HYDROGEN Explorer (Alt+F4)">
+          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 1l8 8M9 1L1 9" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Mobile Sidebar Backdrop -->
+    <div id="mobile-backdrop" onclick="toggleMobileSidebar(false)" class="fixed inset-0 z-30 bg-black/50 backdrop-blur-xs hidden lg:hidden"></div>
+
+    <!-- INNER 3-PANE EXPLORER BODY -->
+    <div class="flex flex-1 min-h-0 overflow-hidden p-2 sm:p-2.5 gap-1.5">
+
+      <!-- ==================== LEFT SIDEBAR (CLOSABLE & RESIZABLE) ==================== -->
+      <aside id="sidebar" style="width: 260px;" class="fixed lg:static inset-y-10 left-2 z-40 glass-panel border rounded-2xl flex flex-col justify-between transform -translate-x-[115%] lg:translate-x-0 transition-transform duration-200 ease-out shrink-0 overflow-hidden">
+        <div class="flex flex-col flex-1 overflow-y-auto p-3 gap-3 min-w-0">
+          <!-- Sidebar Header with Close Button -->
+          <div class="flex items-center justify-between gap-2 px-1">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-dim truncate">Navigation</span>
+            <button onclick="toggleSidebar(false)" class="p-1 rounded-lg text-sub hover:text-main hover:bg-white/10 transition-colors shrink-0" title="Close Sidebar (Ctrl+B)">
+              <i data-lucide="panel-left-close" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
+
+          <!-- Prominent THIS PC Floating Window Launcher -->
+          <button onclick="openThisPC()" class="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-gradient-to-r from-blue-600/25 to-cyan-500/20 hover:from-blue-600/35 hover:to-cyan-500/30 border border-blue-400/35 text-main transition-all active:scale-[0.98] min-w-0">
+            <span class="flex items-center gap-2 text-xs font-bold truncate">
+              <i data-lucide="laptop" class="w-4 h-4 text-cyan-400 shrink-0"></i>
+              <span class="truncate">This PC</span>
+            </span>
+            <span class="px-1.5 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wider bg-blue-500/25 text-blue-300 border border-blue-400/30 shrink-0">Win</span>
+          </button>
+
+          <!-- Primary Navigation (Includes Screenshots & Photos) -->
+          <nav id="primary-nav" class="space-y-0.5 min-w-0"></nav>
+
+          <!-- Dedicated PINNED Section -->
+          <div class="pt-2.5 border-t border-glass min-w-0">
+            <div class="px-2 mb-1.5 flex items-center justify-between gap-1">
+              <span class="text-[10px] font-bold uppercase tracking-wider text-dim flex items-center gap-1 truncate">
+                <i data-lucide="pin" class="w-3 h-3 text-blue-400 shrink-0"></i>
+                <span class="truncate">Pinned</span>
+              </span>
+              <span id="sidebar-pinned-count" class="text-[10px] font-mono-code text-dim shrink-0">0/8</span>
+            </div>
+            <div id="sidebar-pinned-list" class="space-y-0.5 min-w-0"></div>
+          </div>
+        </div>
+
+        <!-- Sidebar Footer: Live RAM + Settings -->
+        <div class="p-3 border-t border-glass space-y-2 min-w-0">
+          <button onclick="openSettings('ram')" class="w-full text-left p-2.5 rounded-xl glass-card group min-w-0">
+            <div class="flex items-center justify-between gap-1 mb-1">
+              <span class="text-[11px] font-semibold text-main flex items-center gap-1.5 truncate">
+                <i data-lucide="cpu" class="w-3.5 h-3.5 text-cyan-400 shrink-0"></i>
+                <span class="truncate">Live RAM</span>
+              </span>
+              <span id="sidebar-ram-mb" class="text-[11px] font-mono-code font-bold text-cyan-400 shrink-0">42.4 MB</span>
+            </div>
+            <svg viewBox="0 0 120 22" class="w-full h-5 overflow-visible">
+              <polyline id="sidebar-ram-line" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points="0,16 120,16"></polyline>
+            </svg>
+          </button>
+
+          <button onclick="openSettings('appearance')" class="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl glass-card hover:border-blue-400/50 text-xs font-semibold text-main transition-all min-w-0">
+            <i data-lucide="settings" class="w-3.5 h-3.5 text-blue-400 shrink-0"></i>
+            <span class="truncate">Settings</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Drag-to-Resize Handle for Left Sidebar (Desktop) -->
+      <div id="sidebar-resizer" class="hidden lg:block" title="Drag to resize sidebar • Double-click to reset (260px)"></div>
+
+      <!-- ==================== CENTER WORKSPACE ==================== -->
+      <div class="flex-1 flex flex-col min-w-0 h-full glass-panel border rounded-2xl overflow-hidden">
+
+        <!-- TOP COMMAND BAR (NO DIRECT FONT ZOOM BUTTONS HERE) -->
+        <header class="border-b border-glass px-3.5 sm:px-5 py-2.5 flex flex-col gap-2.5 shrink-0">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <!-- Left: Permanent Sidebar Toggle + Back/Forward + Breadcrumbs -->
+            <div class="flex items-center gap-1.5 min-w-0">
+              <button id="sidebar-toggle-btn" onclick="toggleSidebar()" class="p-1.5 rounded-lg glass-card text-sub hover:text-main hover:border-blue-400/50 transition-all" title="Open / Close Sidebar (Ctrl+B)">
+                <i data-lucide="panel-left" class="w-4 h-4"></i>
+              </button>
+              <div class="flex items-center gap-0.5">
+                <button id="back-btn" onclick="navBack()" class="p-1.5 rounded-lg text-sub hover:text-main hover:bg-white/10 disabled:opacity-30" title="Back (Mouse Left Gesture)"><i data-lucide="chevron-left" class="w-4 h-4"></i></button>
+                <button id="fwd-btn" onclick="navForward()" class="p-1.5 rounded-lg text-sub hover:text-main hover:bg-white/10 disabled:opacity-30" title="Forward (Mouse Right Gesture)"><i data-lucide="chevron-right" class="w-4 h-4"></i></button>
+              </div>
+              <nav id="breadcrumbs" class="flex items-center gap-1 text-xs font-medium text-sub truncate max-w-[190px] xl:max-w-xs"></nav>
+            </div>
+
+            <!-- Right Action Strip -->
+            <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+              <!-- Search -->
+              <div class="relative w-36 md:w-48">
+                <i data-lucide="search" class="w-3.5 h-3.5 text-dim absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+                <input id="search-input" type="text" placeholder="Search..." oninput="handleSearch(this.value)" class="w-full pl-8 pr-9 py-1.5 text-xs rounded-xl bg-black/15 border border-glass text-main placeholder:text-dim focus:outline-none focus:border-blue-400/60" />
+                <kbd class="absolute right-2 top-1/2 -translate-y-1/2 px-1 py-0.5 text-[9px] font-mono-code text-dim bg-white/10 border border-glass rounded pointer-events-none">⌘K</kbd>
+              </div>
+
+              <!-- + New Folder Everywhere -->
+              <button onclick="openNewFolderModal('main')" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-md shadow-blue-600/25 active:scale-95" title="New Folder (Ctrl+Shift+N)">
+                <i data-lucide="folder-plus" class="w-3.5 h-3.5"></i>
+                <span class="hidden sm:inline">New Folder</span>
+              </button>
+
+              <!-- Compact Live Pomodoro Pill -->
+              <div class="flex items-center rounded-xl glass-card overflow-hidden">
+                <button onclick="openPomodoroModal()" class="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-mono-code font-bold text-main hover:bg-white/10 transition-colors" title="Open Pomodoro Timer Studio">
+                  <span id="pomo-pill-dot" class="w-2 h-2 rounded-full bg-rose-400"></span>
+                  <span>🍅</span>
+                  <span id="pomo-pill-time" class="tabular-nums">25:00</span>
+                </button>
+                <button onclick="togglePomodoro()" class="px-2 py-1.5 border-l border-glass text-sub hover:text-main hover:bg-white/10" title="Quick Start / Pause">
+                  <i id="pomo-pill-icon" data-lucide="play" class="w-3 h-3 text-emerald-400"></i>
+                </button>
+              </div>
+
+              <!-- Scratchpad -->
+              <button onclick="toggleScratchpad(true)" class="p-1.5 rounded-xl glass-card text-sub hover:text-main" title="Formula &amp; Doubt Scratchpad">
+                <i data-lucide="notebook-pen" class="w-4 h-4 text-amber-400"></i>
+              </button>
+
+              <!-- Settings -->
+              <button onclick="openSettings('appearance')" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-glass text-main text-xs font-semibold" title="Settings, Themes, Blur, Blue Glow, Zoom &amp; Gestures">
+                <i data-lucide="settings" class="w-3.5 h-3.5 text-blue-400"></i>
+                <span class="hidden md:inline">Settings</span>
+              </button>
+
+              <!-- Inspector -->
+              <button onclick="toggleInspector()" class="p-1.5 rounded-xl glass-card text-sub hover:text-main" title="Toggle Inspector">
+                <i data-lucide="panel-right" class="w-4 h-4"></i>
+              </button>
+            </div>
+          </div>
+
+          <!-- Row 2: Type Filter Pills + Sort + View -->
+          <div class="flex items-center justify-between gap-2">
+            <div id="filter-pills" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar"></div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <select id="sort-select" onchange="handleSortChange(this.value)" class="px-2.5 py-1 text-[11px] font-medium rounded-lg glass-card text-main focus:outline-none cursor-pointer">
+                <option value="modified" class="bg-slate-900 text-white">Sort: Date</option>
+                <option value="name" class="bg-slate-900 text-white">Sort: Name</option>
+                <option value="size" class="bg-slate-900 text-white">Sort: Size</option>
+              </select>
+              <div class="flex items-center rounded-lg glass-card p-0.5">
+                <button id="view-grid-btn" onclick="setViewMode('grid')" class="p-1 rounded-md" title="Grid View"><i data-lucide="layout-grid" class="w-3.5 h-3.5"></i></button>
+                <button id="view-list-btn" onclick="setViewMode('list')" class="p-1 rounded-md" title="List View"><i data-lucide="list" class="w-3.5 h-3.5"></i></button>
+              </div>
+            </div>
+          </div>
+        </header>
+
+        <!-- SCROLLABLE WORKSPACE (Marquee + Mouse Gestures + Right-Click Canvas) -->
+        <main id="workspace" oncontextmenu="openCanvasContextMenu(event, 'main')" class="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5 pb-20 relative">
+
+          <!-- Study Dashboard Strip -->
+          <section id="study-dashboard-strip" class="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div onclick="openSettings('study')" class="glass-card rounded-2xl p-3.5 flex items-center justify-between cursor-pointer">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-blue-500/20 border border-blue-400/25 text-blue-400 flex items-center justify-center shrink-0">
+                  <i data-lucide="target" class="w-5 h-5"></i>
+                </div>
+                <div>
+                  <p id="exam-name-label" class="text-xs font-bold text-main">JEE Main 2027</p>
+                  <p id="exam-date-label" class="text-[11px] text-sub">Target Date</p>
+                </div>
+              </div>
+              <div class="text-right">
+                <span id="exam-days-left" class="text-xl font-extrabold text-blue-400 font-mono-code">40</span>
+                <span class="block text-[10px] uppercase tracking-wider text-dim font-semibold">Days Left</span>
+              </div>
+            </div>
+
+            <div class="glass-card rounded-2xl p-3.5 flex flex-col justify-center">
+              <div class="flex items-center justify-between mb-1.5">
+                <span class="text-xs font-semibold text-main">JEE Syllabus Progress</span>
+                <span id="overall-revision-text" class="text-xs font-mono-code font-bold text-emerald-400">0%</span>
+              </div>
+              <div class="w-full h-2 rounded-full bg-white/10 overflow-hidden">
+                <div id="overall-revision-bar" class="h-full bg-gradient-to-r from-blue-500 to-emerald-400 rounded-full transition-all" style="width:0%"></div>
+              </div>
+              <p class="text-[10px] text-dim mt-1.5">Right-drag Left/Right for Back/Fwd • Drag empty space to multi-select</p>
+            </div>
+
+            <div class="glass-card rounded-2xl p-3.5 flex items-center justify-between gap-2">
+              <div>
+                <p class="text-xs font-bold text-main flex items-center gap-1.5">
+                  <i data-lucide="radar" class="w-3.5 h-3.5 text-emerald-400"></i>
+                  Auto-Watcher
+                </p>
+                <p id="home-watcher-sub" class="text-[11px] text-sub mt-0.5">Active • Sorting downloads</p>
+              </div>
+              <button onclick="simulateDownload()" class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold shrink-0">
+                Simulate DL
+              </button>
+            </div>
+          </section>
+
+          <!-- Home Pinned Folders Strip (Up to 8 Folders) -->
+          <section id="home-pinned-section" class="space-y-2.5">
+            <div class="flex items-center justify-between">
+              <h2 class="text-[11px] font-bold uppercase tracking-wider text-dim flex items-center gap-2">
+                <span class="flex items-center gap-1.5"><i data-lucide="pin" class="w-3.5 h-3.5 text-blue-400"></i> Quick Access</span>
+                <span id="home-pinned-counter" class="px-2 py-0.5 rounded-full text-[10px] font-mono-code font-bold bg-blue-500/20 text-blue-300 border border-blue-400/30">Pinned Folders (0 / 8)</span>
+              </h2>
+            </div>
+            <div id="home-pinned-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
+          </section>
+
+          <!-- Main Files / Photos Grid or List -->
+          <section class="space-y-2.5">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <div class="flex items-center gap-2">
+                <h2 id="files-section-title" class="text-[11px] font-bold uppercase tracking-wider text-dim">Files &amp; Folders</h2>
+                <span id="files-count-badge" class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-white/10 text-sub">0</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <label id="upload-photo-btn" class="hidden px-2.5 py-1 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold cursor-pointer flex items-center gap-1.5">
+                  <i data-lucide="image-plus" class="w-3.5 h-3.5"></i> Add Photos
+                  <input type="file" accept="image/*" multiple class="hidden" onchange="handleFilesIncoming(this.files, 'f-photos')" />
+                </label>
+                <div id="trash-actions" class="hidden">
+                  <button onclick="emptyTrash()" class="text-xs font-semibold text-rose-400 hover:underline flex items-center gap-1">
+                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Empty Trash
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div id="files-container"></div>
+
+            <div id="empty-state" class="hidden py-14 flex flex-col items-center justify-center text-center">
+              <div class="w-14 h-14 rounded-2xl glass-card flex items-center justify-center text-dim mb-3">
+                <i data-lucide="folder-open" class="w-7 h-7"></i>
+              </div>
+              <p class="text-sm font-semibold text-main">No items here</p>
+              <p class="text-xs text-sub mt-1">Right-click anywhere or drop files/photos to add them.</p>
+            </div>
+          </section>
+        </main>
+      </div>
+
+      <!-- ==================== RIGHT INSPECTOR PANEL ==================== -->
+      <aside id="inspector-panel" class="hidden xl:flex fixed xl:static inset-y-10 right-2 z-30 w-76 glass-panel border rounded-2xl flex-col shrink-0 overflow-hidden" style="width: 19rem;">
+        <div class="px-4 py-3 border-b border-glass flex items-center justify-between">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-dim">Inspector</span>
+          <button onclick="toggleInspector(false)" class="p-1 rounded-lg text-sub hover:text-main hover:bg-white/10"><i data-lucide="x" class="w-4 h-4"></i></button>
+        </div>
+        <div id="inspector-content" class="flex-1 overflow-y-auto p-4"></div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- MINIMIZED MAIN APP TASKBAR PILL -->
+  <button id="main-minimized-pill" onclick="restoreMainApp()" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-[70] glass-modal px-5 py-2.5 rounded-2xl flex items-center gap-3 text-xs font-bold text-main hover:border-blue-400/60 transition-all animate-pop">
+    <span class="w-2.5 h-2.5 rounded-full bg-blue-400 animate-pulse"></span>
+    <span>HYDROGEN Explorer</span>
+    <span class="text-[10px] text-sub font-normal">Click to restore</span>
+  </button>
+
+  <!-- ==================== SEPARATE FLOATING "THIS PC" WINDOW ==================== -->
+  <div id="thispc-window" class="hidden fixed z-50 glass-modal rounded-2xl flex flex-col overflow-hidden shadow-2xl" style="width: min(860px, 92vw); height: min(560px, 82vh); top: 8vh; left: max(4vw, calc(50vw - 430px));">
+    <!-- Windows-Style Title Bar -->
+    <div id="thispc-titlebar" class="h-9 pl-4 border-b border-glass flex items-center justify-between cursor-move bg-black/20 shrink-0">
+      <div class="flex items-center gap-2 text-xs font-bold text-main">
+        <i data-lucide="laptop" class="w-4 h-4 text-cyan-400"></i>
+        <span>This PC — Hydrogen OS</span>
+      </div>
+      <div class="flex items-center h-full">
+        <button onclick="minimizeThisPC()" class="win-btn" title="Minimize">
+          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor" stroke-width="1.2"/></svg>
+        </button>
+        <button onclick="toggleMaximizeThisPC()" class="win-btn" title="Maximize / Restore">
+          <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><rect x="1" y="1" width="8" height="8" stroke="currentColor" stroke-width="1.2"/></svg>
+        </button>
+        <button onclick="closeThisPC()" class="win-btn win-btn-close" title="Close This PC">
+          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 1l8 8M9 1L1 9" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- System Info Strip -->
+    <div class="px-4 py-2 border-b border-glass bg-black/10 flex items-center justify-between gap-3 flex-wrap text-[11px] shrink-0">
+      <span class="font-semibold text-main flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-emerald-400"></span> HYDROGEN Laptop • C:\Users\Student\Pictures\Screenshots &amp; Photos</span>
+      <span class="text-sub font-mono-code">RAM: <strong id="thispc-ram-readout" class="text-cyan-400">42.4 MB</strong></span>
+    </div>
+
+    <!-- This PC Toolbar -->
+    <div class="px-4 py-2 border-b border-glass flex items-center justify-between gap-2 flex-wrap shrink-0">
+      <div class="flex items-center gap-1.5 min-w-0">
+        <button id="pc-back-btn" onclick="pcNavBack()" class="p-1.5 rounded-lg text-sub hover:text-main hover:bg-white/10 disabled:opacity-30"><i data-lucide="chevron-left" class="w-4 h-4"></i></button>
+        <button id="pc-up-btn" onclick="pcNavUp()" class="p-1.5 rounded-lg text-sub hover:text-main hover:bg-white/10 disabled:opacity-30"><i data-lucide="arrow-up" class="w-4 h-4"></i></button>
+        <nav id="pc-breadcrumbs" class="flex items-center gap-1 text-xs font-medium text-sub truncate max-w-[260px]"></nav>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button onclick="openNewFolderModal('thispc')" class="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1"><i data-lucide="folder-plus" class="w-3.5 h-3.5"></i> New Folder</button>
+        <label class="px-2.5 py-1 rounded-lg glass-card text-xs font-semibold text-main cursor-pointer flex items-center gap-1">
+          <i data-lucide="upload" class="w-3.5 h-3.5 text-blue-400"></i> Upload
+          <input type="file" multiple class="hidden" onchange="handleFilesIncoming(this.files, state.pcFolderId || 'f-inbox')" />
+        </label>
+      </div>
+    </div>
+
+    <div id="thispc-body" oncontextmenu="openCanvasContextMenu(event, 'thispc')" class="flex-1 overflow-y-auto p-4"></div>
+  </div>
+
+  <!-- Minimized This PC Pill -->
+  <button id="thispc-minimized-pill" onclick="restoreThisPC()" class="hidden fixed bottom-5 right-5 z-50 glass-modal px-4 py-2.5 rounded-2xl flex items-center gap-2 text-xs font-bold text-main animate-pop">
+    <i data-lucide="laptop" class="w-4 h-4 text-cyan-400"></i> This PC
+  </button>
+
+  <!-- ==================== ENHANCED POMODORO TIMER STUDIO MODAL ==================== -->
+  <div id="pomodoro-modal" class="hidden fixed inset-0 z-[65] flex items-center justify-center bg-black/55 backdrop-blur-sm p-4">
+    <div class="glass-modal w-full max-w-md rounded-3xl p-6 space-y-5 animate-pop">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-bold text-main flex items-center gap-2">🍅 Pomodoro Study Studio</h3>
+          <p id="pomo-session-count" class="text-[11px] text-sub">Completed Sessions: 0</p>
+        </div>
+        <button onclick="closeModal('pomodoro-modal')" class="p-1.5 rounded-xl text-sub hover:text-main hover:bg-white/10"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+
+      <!-- Mode Tabs -->
+      <div class="grid grid-cols-5 gap-1 p-1 rounded-xl bg-black/20 border border-glass text-[10px] font-semibold">
+        <button onclick="selectPomoMode('focus')" id="pm-focus" class="py-1.5 rounded-lg transition-all">Focus 25m</button>
+        <button onclick="selectPomoMode('jee')" id="pm-jee" class="py-1.5 rounded-lg transition-all">JEE 50m</button>
+        <button onclick="selectPomoMode('short')" id="pm-short" class="py-1.5 rounded-lg transition-all">Short 5m</button>
+        <button onclick="selectPomoMode('long')" id="pm-long" class="py-1.5 rounded-lg transition-all">Long 15m</button>
+        <button onclick="selectPomoMode('custom')" id="pm-custom" class="py-1.5 rounded-lg transition-all">Custom</button>
+      </div>
+
+      <!-- Custom Timer Inputs -->
+      <div id="pomo-custom-panel" class="hidden p-3 rounded-2xl glass-card space-y-2">
+        <div class="flex gap-2">
+          <input id="pomo-custom-mins" type="number" min="1" max="180" value="40" class="w-20 px-2.5 py-1.5 text-xs font-mono-code rounded-xl bg-black/20 border border-glass text-main" />
+          <input id="pomo-custom-label" type="text" placeholder="Session label (e.g. Rotational Motion)" value="Physics Rotational Motion" class="flex-1 px-2.5 py-1.5 text-xs rounded-xl bg-black/20 border border-glass text-main" />
+          <button onclick="applyCustomPomodoro()" class="px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-semibold">Set</button>
+        </div>
+      </div>
+
+      <!-- Animated Circular SVG Countdown Ring -->
+      <div class="flex flex-col items-center justify-center py-2">
+        <div class="relative w-48 h-48 flex items-center justify-center">
+          <svg class="w-full h-full -rotate-90" viewBox="0 0 180 180">
+            <circle cx="90" cy="90" r="78" fill="none" stroke="rgba(255,255,255,0.1)" stroke-width="10" />
+            <circle id="pomo-ring" cx="90" cy="90" r="78" fill="none" stroke="#38bdf8" stroke-width="10" stroke-linecap="round" stroke-dasharray="490.1" stroke-dashoffset="0" style="transition: stroke-dashoffset 0.5s linear;" />
+          </svg>
+          <div class="absolute inset-0 flex flex-col items-center justify-center text-center px-4">
+            <span id="pomo-studio-time" class="text-4xl font-extrabold font-mono-code tabular-nums text-main">25:00</span>
+            <span id="pomo-studio-label" class="text-[11px] font-medium text-sub mt-1 truncate max-w-[140px]">Focus Session</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Controls -->
+      <div class="flex items-center justify-center gap-2">
+        <button id="pomo-studio-start" onclick="togglePomodoro()" class="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold shadow-lg shadow-blue-600/25">Start</button>
+        <button onclick="addFiveMinsPomodoro()" class="px-3.5 py-2.5 rounded-xl glass-card text-xs font-semibold text-main hover:border-blue-400/50">+5 min</button>
+        <button onclick="resetPomodoro()" class="px-3.5 py-2.5 rounded-xl glass-card text-xs font-semibold text-sub hover:text-main">Reset</button>
+      </div>
+
+      <!-- Mini Floating Bubble Toggle -->
+      <label class="flex items-center justify-between p-3 rounded-2xl glass-card cursor-pointer">
+        <span class="text-xs font-semibold text-main">Show Draggable Mini Timer Bubble</span>
+        <input id="pomo-bubble-toggle" type="checkbox" onchange="togglePomoBubble(this.checked)" class="w-4 h-4 accent-blue-500 cursor-pointer" />
+      </label>
+    </div>
+  </div>
+
+  <!-- DRAGGABLE MINI FLOATING POMODORO BUBBLE -->
+  <div id="pomo-mini-bubble" class="hidden fixed bottom-20 right-6 z-[75] glass-modal px-3.5 py-2 rounded-2xl flex items-center gap-2.5 cursor-move shadow-xl">
+    <span class="text-sm">🍅</span>
+    <span id="pomo-bubble-time" class="text-xs font-mono-code font-extrabold tabular-nums text-main">25:00</span>
+    <button onclick="togglePomodoro()" class="p-1 rounded-lg bg-blue-600/30 hover:bg-blue-600/50 text-blue-300"><i id="pomo-bubble-icon" data-lucide="play" class="w-3 h-3"></i></button>
+    <button onclick="togglePomoBubble(false)" class="text-dim hover:text-main"><i data-lucide="x" class="w-3 h-3"></i></button>
+  </div>
+
+  <!-- ==================== GLASS PHOTO VIEWER / LIGHTBOX ==================== -->
+  <div id="photo-viewer-modal" class="hidden fixed inset-0 z-[72] flex flex-col bg-black/80 backdrop-blur-md">
+    <!-- Top Bar -->
+    <div class="px-5 py-3 border-b border-white/10 flex items-center justify-between bg-black/40 shrink-0">
+      <div class="min-w-0">
+        <h3 id="pv-title" class="text-sm font-bold text-white truncate">Photo.png</h3>
+        <p id="pv-meta" class="text-[11px] text-slate-400 font-mono-code">1280×800 • 2.4 MB</p>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button onclick="pvZoom(-0.2)" class="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white" title="Zoom Out"><i data-lucide="zoom-out" class="w-4 h-4"></i></button>
+        <button onclick="pvZoom(0.2)" class="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white" title="Zoom In"><i data-lucide="zoom-in" class="w-4 h-4"></i></button>
+        <button onclick="pvRotate()" class="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white" title="Rotate 90°"><i data-lucide="rotate-cw" class="w-4 h-4"></i></button>
+        <button onclick="pvReset()" class="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold">Fit</button>
+        <div class="w-px h-5 bg-white/15 mx-1"></div>
+        <button id="pv-pin-btn" onclick="pvTogglePin()" class="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white" title="Pin Photo"><i data-lucide="pin" class="w-4 h-4"></i></button>
+        <button onclick="pvDownload()" class="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white" title="Download Photo"><i data-lucide="download" class="w-4 h-4"></i></button>
+        <button onclick="pvDelete()" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center gap-1.5" title="Delete Photo">
+          <i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Delete
+        </button>
+        <button onclick="closePhotoViewer()" class="p-2 rounded-xl bg-white/10 hover:bg-[#e81123] text-white ml-1" title="Close (Esc)"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+    </div>
+
+    <!-- Image Stage (Wheel Zoom + Swipe Left/Right/Down) -->
+    <div id="pv-stage" class="flex-1 relative flex items-center justify-center overflow-hidden p-6">
+      <button onclick="pvNavigate(-1)" class="absolute left-4 z-10 p-3 rounded-full glass-modal text-white hover:scale-110 transition-transform"><i data-lucide="chevron-left" class="w-5 h-5"></i></button>
+      <img id="pv-img" src="" alt="Preview" class="max-w-full max-h-full rounded-2xl shadow-2xl transition-transform duration-150 select-none" draggable="false" />
+      <button onclick="pvNavigate(1)" class="absolute right-4 z-10 p-3 rounded-full glass-modal text-white hover:scale-110 transition-transform"><i data-lucide="chevron-right" class="w-5 h-5"></i></button>
+    </div>
+  </div>
+
+  <!-- ==================== WINDOWS-STYLE EXIT CONFIRMATION MODAL ==================== -->
+  <div id="exit-modal" class="hidden fixed inset-0 z-[82] flex items-center justify-center bg-black/55 backdrop-blur-sm p-4">
+    <div class="glass-modal w-full max-w-sm rounded-2xl p-6 space-y-5 animate-pop">
+      <div class="flex items-start gap-3.5">
+        <div class="w-10 h-10 rounded-xl bg-rose-500/20 border border-rose-500/30 text-rose-400 flex items-center justify-center shrink-0">
+          <i data-lucide="power" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <h3 class="text-sm font-bold text-main">Exit HYDROGEN Explorer?</h3>
+          <p class="text-xs text-sub mt-1">All your folders, photos, settings, and Pomodoro sessions are saved automatically.</p>
+        </div>
+      </div>
+      <div class="flex flex-col sm:flex-row justify-end gap-2">
+        <button onclick="closeModal('exit-modal')" class="px-3.5 py-2 rounded-xl glass-card text-xs font-semibold text-main">Cancel</button>
+        <button onclick="closeModal('exit-modal'); minimizeMainApp();" class="px-3.5 py-2 rounded-xl glass-card text-xs font-semibold text-blue-400">Minimize to Taskbar</button>
+        <button onclick="confirmExitApp()" class="px-4 py-2 rounded-xl bg-[#e81123] hover:bg-rose-600 text-white text-xs font-bold">Exit App</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== POP-STYLE SETTINGS MODAL (5 TABS) ==================== -->
+  <div id="settings-modal" class="hidden fixed inset-0 z-[68] flex items-center justify-center bg-black/55 backdrop-blur-sm p-3 sm:p-6">
+    <div class="glass-modal w-full max-w-3xl h-[82vh] max-h-[650px] rounded-3xl overflow-hidden flex flex-col sm:flex-row animate-pop">
+      <div class="w-full sm:w-52 border-b sm:border-b-0 sm:border-r border-glass p-4 flex flex-col justify-between bg-black/10 shrink-0">
+        <div class="space-y-4">
+          <div class="flex items-center justify-between">
+            <span class="text-sm font-extrabold tracking-wide text-main">Settings</span>
+            <button onclick="closeModal('settings-modal')" class="sm:hidden p-1 rounded-lg text-sub hover:text-main"><i data-lucide="x" class="w-4 h-4"></i></button>
+          </div>
+          <nav id="settings-tabs" class="flex sm:flex-col gap-1 overflow-x-auto no-scrollbar"></nav>
+        </div>
+        <div class="hidden sm:block text-[10px] text-dim pt-4 border-t border-glass">HYDROGEN OS v2.5<br/>Laptop Glass Engine</div>
+      </div>
+      <div class="flex-1 flex flex-col min-w-0 overflow-hidden">
+        <div class="px-5 py-3.5 border-b border-glass flex items-center justify-between shrink-0">
+          <h3 id="settings-tab-title" class="text-sm font-bold text-main">Appearance &amp; Themes</h3>
+          <button onclick="closeModal('settings-modal')" class="p-1.5 rounded-xl text-sub hover:text-main hover:bg-white/10"><i data-lucide="x" class="w-4 h-4"></i></button>
+        </div>
+        <div id="settings-tab-body" class="flex-1 overflow-y-auto p-5 space-y-5"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== BULK BAR, CONTEXT MENU, QUICK LOOK, SCRATCHPAD, MODALS ==================== -->
+  <div id="bulk-bar" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-40 glass-modal px-4 py-2.5 rounded-2xl flex items-center gap-3.5">
+    <div class="flex items-center gap-2 pr-3 border-r border-glass">
+      <span id="bulk-count" class="w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center">0</span>
+      <span class="text-xs font-semibold text-main hidden sm:inline">selected</span>
+    </div>
+    <button onclick="bulkPin()" class="flex items-center gap-1.5 text-xs font-medium text-blue-400 hover:underline"><i data-lucide="pin" class="w-3.5 h-3.5"></i> Pin</button>
+    <button id="bulk-restore-btn" onclick="bulkRestore()" class="hidden flex items-center gap-1.5 text-xs font-medium text-emerald-400 hover:underline"><i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i> Restore</button>
+    <button onclick="bulkDelete()" class="flex items-center gap-1.5 text-xs font-medium text-rose-400 hover:underline"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Delete</button>
+    <button onclick="clearSelection()" class="p-1 rounded-lg text-sub hover:text-main"><i data-lucide="x" class="w-4 h-4"></i></button>
+  </div>
+
+  <div id="context-menu" class="hidden fixed z-[85] w-52 glass-modal rounded-xl py-1.5 text-xs"></div>
+
+  <div id="quicklook-modal" class="hidden fixed inset-0 z-[70] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+    <div class="glass-modal w-full max-w-2xl rounded-3xl overflow-hidden flex flex-col max-h-[85vh] animate-pop">
+      <div class="px-5 py-3.5 border-b border-glass flex items-center justify-between">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span id="ql-badge" class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-500/20 text-blue-400">PDF</span>
+          <h3 id="ql-title" class="text-sm font-bold text-main truncate">Preview</h3>
+        </div>
+        <button onclick="closeModal('quicklook-modal')" class="p-1.5 rounded-xl text-sub hover:text-main hover:bg-white/10"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div id="ql-body" class="p-5 overflow-y-auto flex-1"></div>
+    </div>
+  </div>
+
+  <div id="scratchpad-drawer" class="hidden fixed inset-0 z-[65] flex justify-end bg-black/45 backdrop-blur-xs">
+    <div class="glass-modal w-full max-w-md h-full p-5 flex flex-col gap-3">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="text-sm font-bold text-main flex items-center gap-2"><i data-lucide="notebook-pen" class="w-4 h-4 text-amber-400"></i> Formula &amp; Doubt Scratchpad</h3>
+          <p class="text-[11px] text-sub">Auto-saved locally</p>
+        </div>
+        <button onclick="toggleScratchpad(false)" class="p-1.5 rounded-xl text-sub hover:text-main hover:bg-white/10"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <textarea id="scratchpad-textarea" oninput="state.scratchpad=this.value; persistState();" class="flex-1 w-full p-3.5 rounded-2xl bg-black/15 border border-glass text-xs font-mono-code text-main leading-relaxed focus:outline-none focus:border-blue-400 resize-none"></textarea>
+    </div>
+  </div>
+
+  <div id="new-folder-modal" class="hidden fixed inset-0 z-[78] flex items-center justify-center bg-black/50 backdrop-blur-xs p-4">
+    <div class="glass-modal w-full max-w-sm rounded-2xl p-5 space-y-4 animate-pop">
+      <h3 class="text-sm font-bold text-main">Create New Folder</h3>
+      <input id="new-folder-name" type="text" placeholder="Enter folder name..." onkeydown="if(event.key==='Enter') createNewFolder()" class="w-full px-3 py-2 text-xs rounded-xl bg-black/15 border border-glass text-main focus:outline-none focus:border-blue-400" />
+      <div class="flex justify-end gap-2">
+        <button onclick="closeModal('new-folder-modal')" class="px-3.5 py-1.5 rounded-xl text-xs text-sub hover:bg-white/10">Cancel</button>
+        <button onclick="createNewFolder()" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-blue-600 text-white">Create</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="rename-modal" class="hidden fixed inset-0 z-[78] flex items-center justify-center bg-black/50 backdrop-blur-xs p-4">
+    <div class="glass-modal w-full max-w-sm rounded-2xl p-5 space-y-4 animate-pop">
+      <h3 class="text-sm font-bold text-main">Rename Item</h3>
+      <input id="rename-input" type="text" onkeydown="if(event.key==='Enter') confirmRename()" class="w-full px-3 py-2 text-xs rounded-xl bg-black/15 border border-glass text-main focus:outline-none focus:border-blue-400" />
+      <div class="flex justify-end gap-2">
+        <button onclick="closeModal('rename-modal')" class="px-3.5 py-1.5 rounded-xl text-xs text-sub hover:bg-white/10">Cancel</button>
+        <button onclick="confirmRename()" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-blue-600 text-white">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PIN FOLDER PICKER MODAL (1-CLICK PIN UP TO 8) -->
+  <div id="pin-picker-modal" class="hidden fixed inset-0 z-[78] flex items-center justify-center bg-black/55 backdrop-blur-xs p-4">
+    <div class="glass-modal w-full max-w-md rounded-2xl p-5 space-y-4 animate-pop">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="text-sm font-bold text-main flex items-center gap-2"><i data-lucide="pin" class="w-4 h-4 text-blue-400"></i> Pin Folder to Quick Access</h3>
+          <p id="pin-picker-sub" class="text-[11px] text-sub mt-0.5">Select a folder to pin (0 / 8 used)</p>
+        </div>
+        <button onclick="closeModal('pin-picker-modal')" class="p-1.5 rounded-xl text-sub hover:text-main hover:bg-white/10"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div id="pin-picker-list" class="space-y-1.5 max-h-64 overflow-y-auto pr-1"></div>
+      <div class="flex justify-end">
+        <button onclick="closeModal('pin-picker-modal')" class="px-3.5 py-1.5 rounded-xl text-xs text-sub hover:bg-white/10">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="fixed bottom-5 right-5 z-[95] flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- ==================== HYDROGEN APPLICATION SCRIPT ==================== -->
+  <script>
+    const STORAGE_KEY = 'hydrogen_explorer_v2';
+    const MAX_PINNED_FOLDERS = 8;
+    const SIDEBAR_DEFAULT_WIDTH = 260;
+    const SIDEBAR_MIN_WIDTH = 180;
+    const SIDEBAR_MAX_WIDTH = 420;
+    const SIDEBAR_SNAP_CLOSE = 115;
+
+    // Helper: Generate crisp, zero-broken-link local SVG data URLs for Screenshots & Photos
+    function makeSvgPhoto(bg1, bg2, title, subtitle, svgBody) {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="600" viewBox="0 0 960 600">
+        <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg1}"/><stop offset="100%" stop-color="${bg2}"/></linearGradient></defs>
+        <rect width="960" height="600" fill="url(#g)"/>
+        ${svgBody}
+        <rect x="0" y="510" width="960" height="90" fill="rgba(0,0,0,0.45)"/>
+        <text x="36" y="550" fill="#ffffff" font-family="Inter,system-ui,sans-serif" font-size="24" font-weight="700">${title}</text>
+        <text x="36" y="578" fill="#cbd5e1" font-family="monospace" font-size="15">${subtitle}</text>
+      </svg>`;
+      return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    }
+
+    const GENERATED_PHOTOS = [
+      {
+        id: 'ph-1', name: 'Physics_Rotational_Formulas_SS.png', ext: 'PNG', size: 1840000, res: '1920×1080',
+        imgUrl: makeSvgPhoto('#0f172a', '#1e293b', 'Rotational Mechanics — Formula Sheet', 'HC Verma Ch.10 • JEE Physics',
+          `<rect x="40" y="40" width="880" height="440" rx="18" fill="rgba(255,255,255,0.04)" stroke="#38bdf8" stroke-opacity="0.35"/>
+           <text x="76" y="110" fill="#38bdf8" font-family="monospace" font-size="28" font-weight="700">1. Torque:  τ = r × F = I · α</text>
+           <text x="76" y="175" fill="#f8fafc" font-family="monospace" font-size="26">2. Parallel Axis:  I = I_cm + M·d²</text>
+           <text x="76" y="240" fill="#a7f3d0" font-family="monospace" font-size="26">3. Rolling K.E.:  K = ½Mv² (1 + k²/R²)</text>
+           <text x="76" y="305" fill="#fde68a" font-family="monospace" font-size="26">4. Angular Momentum:  L = Iω = r × p</text>
+           <circle cx="780" cy="240" r="85" fill="none" stroke="#38bdf8" stroke-width="5" stroke-dasharray="14 8"/>
+           <circle cx="780" cy="240" r="8" fill="#38bdf8"/>`)
+      },
+      {
+        id: 'ph-2', name: 'Organic_Named_Reactions_Chart.png', ext: 'PNG', size: 2210000, res: '1920×1080',
+        imgUrl: makeSvgPhoto('#064e3b', '#0f172a', 'Organic Chemistry — Named Reactions Mindmap', 'Aldol • Cannizzaro • Reimer-Tiemann • Hofmann',
+          `<circle cx="480" cy="250" r="78" fill="#10b981" fill-opacity="0.25" stroke="#34d399" stroke-width="3"/>
+           <text x="480" y="258" text-anchor="middle" fill="#fff" font-family="sans-serif" font-size="22" font-weight="700">Carbonyls</text>
+           <line x1="402" y1="220" x2="230" y2="140" stroke="#34d399" stroke-width="2.5"/><rect x="80" y="100" width="210" height="68" rx="14" fill="#065f46" stroke="#6ee7b7"/><text x="185" y="142" text-anchor="middle" fill="#fff" font-size="18" font-weight="600">Aldol (α-H)</text>
+           <line x1="558" y1="220" x2="720" y2="140" stroke="#38bdf8" stroke-width="2.5"/><rect x="660" y="100" width="220" height="68" rx="14" fill="#0c4a6e" stroke="#7dd3fc"/><text x="770" y="142" text-anchor="middle" fill="#fff" font-size="18" font-weight="600">Cannizzaro (No α-H)</text>
+           <line x1="415" y1="295" x2="250" y2="390" stroke="#f59e0b" stroke-width="2.5"/><rect x="90" y="360" width="230" height="68" rx="14" fill="#78350f" stroke="#fcd34d"/><text x="205" y="402" text-anchor="middle" fill="#fff" font-size="18" font-weight="600">Reimer-Tiemann</text>
+           <line x1="545" y1="295" x2="710" y2="390" stroke="#c084fc" stroke-width="2.5"/><rect x="650" y="360" width="230" height="68" rx="14" fill="#581c87" stroke="#d8b4fe"/><text x="765" y="402" text-anchor="middle" fill="#fff" font-size="18" font-weight="600">Hofmann Bromamide</text>`)
+      },
+      {
+        id: 'ph-3', name: 'Calculus_Graph_Desmos_SS.png', ext: 'PNG', size: 1450000, res: '1600×1000',
+        imgUrl: makeSvgPhoto('#0c1222', '#172554', 'Definite Integration — Area Under Curves', 'y = sin(x) & y = 0.5x² • Desmos Plot',
+          `<line x1="80" y1="270" x2="880" y2="270" stroke="#475569" stroke-width="2"/>
+           <line x1="480" y1="40" x2="480" y2="480" stroke="#475569" stroke-width="2"/>
+           <path d="M80 270 Q 180 90, 280 270 T 480 270 T 680 270 T 880 270" fill="none" stroke="#38bdf8" stroke-width="5"/>
+           <path d="M220 450 Q 480 50, 740 450" fill="none" stroke="#f472b6" stroke-width="4" stroke-dasharray="10 6"/>`)
+      },
+      {
+        id: 'ph-4', name: 'JEE_Mock_Test_Analysis_SS.png', ext: 'PNG', size: 1920000, res: '1920×1080',
+        imgUrl: makeSvgPhoto('#111827', '#1e1b4b', 'JEE Main Mock Test #12 — Score Dashboard', 'Score: 224 / 300 • Accuracy: 88.4% • 99.42%ile',
+          `<rect x="70" y="90" width="240" height="330" rx="18" fill="rgba(59,130,246,0.2)" stroke="#60a5fa"/><text x="190" y="150" text-anchor="middle" fill="#93c5fd" font-size="22" font-weight="700">PHYSICS</text><text x="190" y="260" text-anchor="middle" fill="#fff" font-size="56" font-weight="800">82</text>
+           <rect x="360" y="90" width="240" height="330" rx="18" fill="rgba(16,185,129,0.2)" stroke="#34d399"/><text x="480" y="150" text-anchor="middle" fill="#6ee7b7" font-size="22" font-weight="700">CHEMISTRY</text><text x="480" y="260" text-anchor="middle" fill="#fff" font-size="56" font-weight="800">78</text>
+           <rect x="650" y="90" width="240" height="330" rx="18" fill="rgba(168,85,247,0.2)" stroke="#c084fc"/><text x="770" y="150" text-anchor="middle" fill="#d8b4fe" font-size="22" font-weight="700">MATHS</text><text x="770" y="260" text-anchor="middle" fill="#fff" font-size="56" font-weight="800">64</text>`)
+      },
+      {
+        id: 'ph-5', name: 'Astrophysics_Nebula_Wallpaper.jpg', ext: 'JPG', size: 3420000, res: '2560×1440',
+        imgUrl: makeSvgPhoto('#090418', '#1e1b4b', 'Deep Space Hydrogen Nebula', 'H-Alpha Emission Cloud • 4K Wallpaper',
+          `<circle cx="340" cy="240" r="190" fill="#3b82f6" fill-opacity="0.28"/><circle cx="580" cy="270" r="170" fill="#ec4899" fill-opacity="0.24"/><circle cx="470" cy="210" r="120" fill="#38bdf8" fill-opacity="0.28"/>
+           <circle cx="140" cy="110" r="2.5" fill="#fff"/><circle cx="290" cy="80" r="2" fill="#fff"/><circle cx="720" cy="140" r="3" fill="#fff"/><circle cx="810" cy="310" r="2" fill="#fff"/><circle cx="220" cy="390" r="2.5" fill="#fff"/>`)
+      },
+      {
+        id: 'ph-6', name: 'Quantum_Wavefunction_Plot.png', ext: 'PNG', size: 1290000, res: '1600×1000',
+        imgUrl: makeSvgPhoto('#041511', '#0f172a', 'Quantum Mechanics — |ψ(x)|² Probability Density', 'Particle in a 1D Box • n = 1, 2, 3',
+          `<path d="M120 420 Q 480 40, 840 420" fill="rgba(16,185,129,0.22)" stroke="#10b981" stroke-width="4"/>
+           <path d="M120 420 Q 300 120, 480 420 Q 660 120, 840 420" fill="rgba(56,189,248,0.18)" stroke="#38bdf8" stroke-width="4"/>`)
+      },
+      {
+        id: 'ph-7', name: 'Study_Desk_Setup_Photo.jpg', ext: 'JPG', size: 2850000, res: '1920×1280',
+        imgUrl: makeSvgPhoto('#1c1917', '#0f172a', 'Late Night JEE Study Desk', 'HYDROGEN Laptop + Warm Lamp Setup',
+          `<rect x="120" y="340" width="720" height="24" rx="8" fill="#44403c"/>
+           <rect x="330" y="160" width="300" height="175" rx="14" fill="#0f172a" stroke="#38bdf8" stroke-width="3"/>
+           <text x="480" y="255" text-anchor="middle" fill="#38bdf8" font-family="sans-serif" font-size="24" font-weight="800">HYDROGEN OS</text>
+           <circle cx="740" cy="180" r="65" fill="#f59e0b" fill-opacity="0.22"/>`)
+      },
+      {
+        id: 'ph-8', name: 'Electrostatics_Gauss_Law_Notes.png', ext: 'PNG', size: 1640000, res: '1920×1080',
+        imgUrl: makeSvgPhoto('#0f172a', '#0c4a6e', 'Electrostatics — Gauss Law Quick Diagram', 'Φ = ∮ E · dA = q_enclosed / ε₀',
+          `<circle cx="480" cy="240" r="130" fill="rgba(56,189,248,0.12)" stroke="#38bdf8" stroke-width="3" stroke-dasharray="10 8"/>
+           <circle cx="480" cy="240" r="18" fill="#f43f5e"/><text x="480" y="247" text-anchor="middle" fill="#fff" font-size="20" font-weight="700">+q</text>
+           <line x1="480" y1="210" x2="480" y2="70" stroke="#fde047" stroke-width="3"/><line x1="510" y1="240" x2="650" y2="240" stroke="#fde047" stroke-width="3"/>
+           <line x1="480" y1="270" x2="480" y2="410" stroke="#fde047" stroke-width="3"/><line x1="450" y1="240" x2="310" y2="240" stroke="#fde047" stroke-width="3"/>`)
+      }
+    ];
+
+    const THEMES = [
+      { id: 'hydrogen-blue', name: 'Hydrogen Blue', desc: 'Signature Sapphire', swatch: 'from-blue-600 to-cyan-500' },
+      { id: 'macos-frost', name: 'macOS Frost', desc: 'Light Frosted Glass', swatch: 'from-sky-200 to-white' },
+      { id: 'midnight-obsidian', name: 'Midnight Obsidian', desc: 'Stealth Dark', swatch: 'from-slate-700 to-slate-950' },
+      { id: 'deep-cosmos', name: 'Deep Cosmos', desc: 'Violet Nebula', swatch: 'from-violet-600 to-indigo-950' },
+      { id: 'emerald-focus', name: 'Emerald Focus', desc: 'Calm Study Green', swatch: 'from-emerald-500 to-teal-950' },
+      { id: 'warm-paper', name: 'Warm Paper', desc: 'Eye-Care Amber', swatch: 'from-amber-200 to-orange-100' },
+      { id: 'pure-oled', name: 'Pure OLED', desc: 'True Black', swatch: 'from-zinc-800 to-black' }
+    ];
+
+    const DRIVES = [
+      { id: 'd-c', name: 'Local Disk (C:) — Hydrogen OS', subtitle: 'System, Users, Pictures', usedGB: 142, totalGB: 256, color: 'from-blue-500 to-cyan-400', icon: 'hard-drive' },
+      { id: 'd-d', name: 'Study & JEE Drive (D:)', subtitle: 'Physics, Chemistry, Maths, PYQs', usedGB: 168, totalGB: 384, color: 'from-emerald-500 to-teal-400', icon: 'book-open' },
+      { id: 'd-e', name: 'Hydrogen Project (E:)', subtitle: 'UI Concepts, Source Code, Docs', usedGB: 64, totalGB: 256, color: 'from-violet-500 to-blue-500', icon: 'atom' },
+      { id: 'd-f', name: 'Removable / Downloads (F:)', subtitle: 'Auto-Watcher Inbox, Backups', usedGB: 38, totalGB: 128, color: 'from-amber-500 to-orange-400', icon: 'download' }
+    ];
+
+    const DEFAULT_RULES = [
+      { id: 'r1', keyword: 'screenshot, photo, wallpaper, chart, plot, .png, .jpg', folderId: 'f-photos', tag: 'Photo' },
+      { id: 'r2', keyword: 'hydrogen, ui, architecture, code', folderId: 'f-hydro', tag: 'Hydrogen' },
+      { id: 'r3', keyword: 'hc verma, electrostatics, optics, mechanics, irodov, physics', folderId: 'f-phy', tag: 'Physics' },
+      { id: 'r4', keyword: 'goc, organic, inorganic, thermodynamics, chemistry', folderId: 'f-chem', tag: 'Chemistry' },
+      { id: 'r5', keyword: 'calculus, integration, vector, matrix, cengage, math', folderId: 'f-math', tag: 'Maths' },
+      { id: 'r6', keyword: 'pyq, mock, allen, jee_adv, jee_main', folderId: 'f-pyq', tag: 'PYQ' }
+    ];
+
+    const INITIAL_ITEMS = [
+      // 6 Pre-Pinned Core Folders
+      { id: 'f-phy', parentId: 'd-d', name: 'Physics', isFolder: true, type: 'folder', size: 320000000, modified: 1765800000000, modifiedLabel: 'Today', pinned: true, starred: true, trashed: false, icon: 'atom', accent: 'text-blue-400 bg-blue-500/20' },
+      { id: 'f-chem', parentId: 'd-d', name: 'Chemistry', isFolder: true, type: 'folder', size: 245000000, modified: 1765780000000, modifiedLabel: 'Today', pinned: true, starred: true, trashed: false, icon: 'flask-conical', accent: 'text-emerald-400 bg-emerald-500/20' },
+      { id: 'f-math', parentId: 'd-d', name: 'Mathematics', isFolder: true, type: 'folder', size: 410000000, modified: 1765760000000, modifiedLabel: 'Yesterday', pinned: true, starred: true, trashed: false, icon: 'sigma', accent: 'text-purple-400 bg-purple-500/20' },
+      { id: 'f-pyq', parentId: 'd-d', name: 'PYQs & Mock Tests', isFolder: true, type: 'folder', size: 590000000, modified: 1765740000000, modifiedLabel: 'Yesterday', pinned: true, starred: true, trashed: false, icon: 'trophy', accent: 'text-amber-400 bg-amber-500/20' },
+      { id: 'f-photos', parentId: 'd-c', name: 'Screenshots & Photos', isFolder: true, type: 'folder', size: 16500000, modified: 1765807000000, modifiedLabel: 'Today', pinned: true, starred: true, trashed: false, icon: 'images', accent: 'text-cyan-400 bg-cyan-500/20' },
+      { id: 'f-form', parentId: 'd-d', name: 'Formulas & Short Notes', isFolder: true, type: 'folder', size: 84000000, modified: 1765720000000, modifiedLabel: '2 days ago', pinned: true, starred: true, trashed: false, icon: 'zap', accent: 'text-pink-400 bg-pink-500/20' },
+
+      // Additional Unpinned Folders (Ready to Pin up to 8)
+      { id: 'f-boards', parentId: 'd-d', name: 'Class 12 Boards', isFolder: true, type: 'folder', size: 165000000, modified: 1765700000000, modifiedLabel: '3 days ago', pinned: false, starred: false, trashed: false, icon: 'book-open', accent: 'text-sky-400 bg-sky-500/20' },
+      { id: 'f-quantum', parentId: 'd-e', name: 'Quantum & Astrophysics', isFolder: true, type: 'folder', size: 210000000, modified: 1765795000000, modifiedLabel: 'Today', pinned: false, starred: true, trashed: false, icon: 'orbit', accent: 'text-indigo-400 bg-indigo-500/20' },
+      { id: 'f-mock', parentId: 'd-d', name: 'JEE Mock Analysis', isFolder: true, type: 'folder', size: 95000000, modified: 1765770000000, modifiedLabel: 'Yesterday', pinned: false, starred: false, trashed: false, icon: 'bar-chart-3', accent: 'text-rose-400 bg-rose-500/20' },
+      { id: 'f-lab', parentId: 'd-c', name: 'Lab Practicals', isFolder: true, type: 'folder', size: 72000000, modified: 1765680000000, modifiedLabel: '4 days ago', pinned: false, starred: false, trashed: false, icon: 'microscope', accent: 'text-teal-400 bg-teal-500/20' },
+      { id: 'f-hydro', parentId: 'd-e', name: 'Hydrogen Project', isFolder: true, type: 'folder', size: 280000000, modified: 1765805000000, modifiedLabel: 'Just now', pinned: false, starred: true, trashed: false, icon: 'sparkles', accent: 'text-cyan-400 bg-cyan-500/20' },
+      { id: 'f-inbox', parentId: 'd-f', name: 'Auto-Watcher Inbox', isFolder: true, type: 'folder', size: 48000000, modified: 1765690000000, modifiedLabel: 'Today', pinned: false, starred: false, trashed: false, icon: 'inbox', accent: 'text-slate-300 bg-slate-500/20' },
+
+      // Study & Project Files
+      { id: 'h-1', parentId: 'f-hydro', name: 'Hydrogen_UI_Concept.html', isFolder: false, type: 'code', ext: 'HTML', size: 48000, modified: 1765806000000, modifiedLabel: '10m ago', pinned: false, starred: true, trashed: false, revised: true, content: '<!-- HYDROGEN OS Liquid Glass Shell -->\n<div class="hydrogen-glass-panel">Welcome to HYDROGEN</div>' },
+      { id: 'p-1', parentId: 'f-phy', name: 'HC_Verma_Rotational_Mechanics.pdf', isFolder: false, type: 'pdf', ext: 'PDF', size: 12400000, modified: 1765804000000, modifiedLabel: '1h ago', pinned: false, starred: true, trashed: false, revised: true, content: 'Torque: τ = r × F = Iα\nAngular Momentum: L = Iω\nParallel Axis Theorem: I = I_cm + Md²' },
+      { id: 'c-1', parentId: 'f-chem', name: 'Organic_GOC_Stability_Order.pdf', isFolder: false, type: 'pdf', ext: 'PDF', size: 5400000, modified: 1765795000000, modifiedLabel: '2h ago', pinned: false, starred: true, trashed: false, revised: true, content: 'Carbocation Stability: Aromatic > Resonance > Hyperconjugation > Inductive' },
+      { id: 'm-1', parentId: 'f-math', name: 'Cengage_Definite_Integration_DPP.pdf', isFolder: false, type: 'pdf', ext: 'PDF', size: 9600000, modified: 1765785000000, modifiedLabel: '4h ago', pinned: false, starred: false, trashed: false, revised: false, content: 'King Property & Walli\'s Formula Practice Set.' },
+      { id: 'q-1', parentId: 'f-pyq', name: 'JEE_Main_2025_Shift1_Paper.pdf', isFolder: false, type: 'pdf', ext: 'PDF', size: 14200000, modified: 1765770000000, modifiedLabel: 'Yesterday', pinned: false, starred: true, trashed: false, revised: false, content: 'JEE Main 2025 Official Paper & Answer Key.' },
+
+      // Pre-populated 8 crisp Screenshots & Photos
+      ...GENERATED_PHOTOS.map((p, idx) => ({
+        id: p.id, parentId: 'f-photos', name: p.name, isFolder: false, type: 'media', ext: p.ext,
+        size: p.size, res: p.res, imgUrl: p.imgUrl, modified: 1765807000000 - idx * 3600000,
+        modifiedLabel: idx < 2 ? 'Today' : `${idx}d ago`, pinned: idx === 0, starred: idx < 2, trashed: false, revised: true
+      }))
+    ];
+
+    const state = {
+      theme: 'hydrogen-blue',
+      glassBlur: 24,
+      blueGlow: 60,
+      fontScale: 100,
+      lowRamMode: false,
+      showStudyDashboard: true,
+      // Window state
+      mainMaximized: true,
+      mainMinimized: false,
+      // Sidebar state
+      sidebarOpen: true,
+      sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
+      isResizingSidebar: false,
+      // Gestures
+      gesturesEnabled: true,
+      trackpadSwipeEnabled: true,
+      marqueeEnabled: true,
+      // Navigation
+      activeNav: 'home', // home, photos, all, starred, inbox, trash
+      currentFolderId: null,
+      history: [null],
+      historyIdx: 0,
+      searchQuery: '',
+      filterType: 'all',
+      sortBy: 'modified',
+      viewMode: 'grid',
+      selectedIds: new Set(),
+      inspectedId: 'ph-1',
+      inspectorOpen: window.innerWidth >= 1280,
+      settingsTab: 'appearance',
+      // This PC
+      pcOpen: false,
+      pcMinimized: false,
+      pcMaximized: false,
+      pcFolderId: null,
+      pcHistory: [null],
+      pcHistoryIdx: 0,
+      newFolderTarget: 'main',
+      // Auto-Watcher
+      watcherActive: true,
+      watcherRules: [...DEFAULT_RULES],
+      watcherLogs: [],
+      simIdx: 0,
+      // Pomodoro Studio
+      pomoMode: 'focus', // focus, jee, short, long, custom
+      pomoTotalSec: 25 * 60,
+      pomoSeconds: 25 * 60,
+      pomoLabel: 'Focus Session',
+      pomoRunning: false,
+      pomoInterval: null,
+      pomoCompleted: 0,
+      pomoBubbleVisible: false,
+      // Photo Viewer
+      pvOpenId: null,
+      pvZoomLevel: 1,
+      pvRotation: 0,
+      // Study
+      examName: 'JEE Main 2027 (Jan)',
+      examDate: '2027-01-24',
+      scratchpad: '• HYDROGEN OS: Windows Controls + Photo Viewer + Gestures\n• Gauss Law: ∮ E·dA = q_in / ε₀\n• King Property: ∫[a→b] f(x)dx = ∫[a→b] f(a+b-x)dx',
+      items: JSON.parse(JSON.stringify(INITIAL_ITEMS)),
+      renamingId: null,
+      ramHistory: [40, 41.2, 42.1, 41.8, 42.5, 42.4, 42.9, 42.4],
+      ramCachePenalty: 0
+    };
+
+    // =========================================================================
+    // PERSISTENCE
+    // =========================================================================
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        const s = JSON.parse(raw);
+        ['theme', 'glassBlur', 'blueGlow', 'fontScale', 'lowRamMode', 'showStudyDashboard', 'watcherActive', 'examName', 'examDate', 'scratchpad', 'pomoCompleted', 'gesturesEnabled', 'trackpadSwipeEnabled', 'marqueeEnabled', 'sidebarOpen', 'sidebarWidth'].forEach(k => {
+          if (s[k] !== undefined) state[k] = s[k];
+        });
+        if (Array.isArray(s.watcherRules) && s.watcherRules.length) state.watcherRules = s.watcherRules;
+      } catch (e) {}
+    }
+
+    function persistState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          theme: state.theme, glassBlur: state.glassBlur, blueGlow: state.blueGlow, fontScale: state.fontScale,
+          lowRamMode: state.lowRamMode, showStudyDashboard: state.showStudyDashboard, watcherActive: state.watcherActive,
+          examName: state.examName, examDate: state.examDate, scratchpad: state.scratchpad,
+          pomoCompleted: state.pomoCompleted, gesturesEnabled: state.gesturesEnabled,
+          trackpadSwipeEnabled: state.trackpadSwipeEnabled, marqueeEnabled: state.marqueeEnabled,
+          sidebarOpen: state.sidebarOpen, sidebarWidth: state.sidebarWidth,
+          watcherRules: state.watcherRules
+        }));
+      } catch (e) {}
+    }
+
+    // =========================================================================
+    // CLOSABLE & RESIZABLE LEFT SIDEBAR ENGINE
+    // =========================================================================
+    function applySidebarLayout() {
+      const sb = document.getElementById('sidebar');
+      const resizer = document.getElementById('sidebar-resizer');
+      const toggleBtn = document.getElementById('sidebar-toggle-btn');
+      const isDesktop = window.innerWidth >= 1024;
+
+      sb.style.width = `${state.sidebarWidth}px`;
+      if (isDesktop) {
+        sb.classList.toggle('hidden', !state.sidebarOpen);
+        sb.classList.remove('-translate-x-[115%]');
+        resizer.classList.toggle('hidden', !state.sidebarOpen);
+        resizer.classList.toggle('lg:block', state.sidebarOpen);
+      } else {
+        sb.classList.remove('hidden');
+        sb.classList.toggle('-translate-x-[115%]', !state.sidebarOpen);
+        document.getElementById('mobile-backdrop').classList.toggle('hidden', !state.sidebarOpen);
+        resizer.classList.add('hidden');
+      }
+
+      if (toggleBtn) {
+        toggleBtn.classList.toggle('text-blue-400', state.sidebarOpen);
+        toggleBtn.classList.toggle('border-blue-400/50', state.sidebarOpen);
+      }
+    }
+
+    function toggleSidebar(force) {
+      state.sidebarOpen = typeof force === 'boolean' ? force : !state.sidebarOpen;
+      applySidebarLayout();
+      persistState();
+    }
+
+    function setSidebarWidth(w) {
+      state.sidebarWidth = Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Number(w)));
+      applySidebarLayout();
+      persistState();
+    }
+
+    (function initSidebarResizer() {
+      const resizer = document.getElementById('sidebar-resizer');
+      const sb = document.getElementById('sidebar');
+      const pill = document.getElementById('sidebar-width-pill');
+      let startX = 0, startW = 260, liveW = 260;
+
+      resizer.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        state.isResizingSidebar = true;
+        startX = e.clientX;
+        startW = state.sidebarWidth;
+        liveW = startW;
+        resizer.classList.add('resizing');
+        document.body.classList.add('is-resizing-sidebar');
+        pill.textContent = `${liveW}px`;
+        pill.style.left = `${e.clientX + 14}px`;
+        pill.style.top = `${e.clientY - 14}px`;
+        pill.classList.remove('hidden');
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (!state.isResizingSidebar) return;
+        const rawW = startW + (e.clientX - startX);
+        liveW = Math.max(80, Math.min(SIDEBAR_MAX_WIDTH, Math.round(rawW)));
+        sb.style.width = `${Math.max(SIDEBAR_MIN_WIDTH, liveW)}px`;
+        pill.textContent = liveW < SIDEBAR_SNAP_CLOSE ? 'Release to Close' : `${Math.max(SIDEBAR_MIN_WIDTH, liveW)}px`;
+        pill.style.left = `${e.clientX + 14}px`;
+        pill.style.top = `${e.clientY - 14}px`;
+      });
+
+      window.addEventListener('mouseup', () => {
+        if (!state.isResizingSidebar) return;
+        state.isResizingSidebar = false;
+        resizer.classList.remove('resizing');
+        document.body.classList.remove('is-resizing-sidebar');
+        pill.classList.add('hidden');
+
+        if (liveW < SIDEBAR_SNAP_CLOSE) {
+          state.sidebarOpen = false;
+          applySidebarLayout();
+          persistState();
+          showToast('Sidebar closed — click the Sidebar button or press Ctrl+B to reopen', 'info');
+        } else {
+          setSidebarWidth(liveW);
+        }
+      });
+
+      resizer.addEventListener('dblclick', (e) => {
+        e.stopPropagation();
+        setSidebarWidth(SIDEBAR_DEFAULT_WIDTH);
+        showToast(`Sidebar width reset to ${SIDEBAR_DEFAULT_WIDTH}px`, 'info');
+      });
+
+      window.addEventListener('resize', applySidebarLayout);
+    })();
+
+    // =========================================================================
+    // WINDOWS 11 WINDOW CONTROLS & EXIT FLOW
+    // =========================================================================
+    function minimizeMainApp() {
+      state.mainMinimized = true;
+      document.getElementById('main-app-window').classList.add('hidden');
+      document.getElementById('main-minimized-pill').classList.remove('hidden');
+    }
+
+    function restoreMainApp() {
+      state.mainMinimized = false;
+      document.getElementById('main-app-window').classList.remove('hidden');
+      document.getElementById('main-minimized-pill').classList.add('hidden');
+    }
+
+    function toggleMaximizeMainApp() {
+      const win = document.getElementById('main-app-window');
+      state.mainMaximized = !state.mainMaximized;
+      win.classList.toggle('maximized-mode', state.mainMaximized);
+      win.classList.toggle('windowed-mode', !state.mainMaximized);
+      const icon = document.getElementById('main-max-icon');
+      icon.innerHTML = state.mainMaximized
+        ? `<rect x="1" y="1" width="8" height="8" stroke="currentColor" stroke-width="1.2"/>`
+        : `<rect x="1" y="3" width="6" height="6" stroke="currentColor" stroke-width="1.2"/><path d="M3 3V1h6v6H7" stroke="currentColor" stroke-width="1.2"/>`;
+    }
+
+    function openExitModal() {
+      document.getElementById('exit-modal').classList.remove('hidden');
+      lucide.createIcons();
+    }
+
+    function confirmExitApp() {
+      closeModal('exit-modal');
+      // Trigger Electron / PyWebView bridge hooks if present
+      if (window.electronAPI && typeof window.electronAPI.close === 'function') window.electronAPI.close();
+      if (window.pywebview && window.pywebview.api && typeof window.pywebview.api.close === 'function') window.pywebview.api.close();
+
+      document.getElementById('main-app-window').classList.add('hidden');
+      document.getElementById('thispc-window').classList.add('hidden');
+      document.getElementById('main-minimized-pill').classList.add('hidden');
+      document.getElementById('desktop-launchpad').classList.remove('hidden');
+    }
+
+    function relaunchHydrogen() {
+      document.getElementById('desktop-launchpad').classList.add('hidden');
+      document.getElementById('main-app-window').classList.remove('hidden');
+      showToast('HYDROGEN Explorer relaunched', 'success');
+    }
+
+    // =========================================================================
+    // VISUAL GESTURE FEEDBACK HUD & MOUSE / TRACKPAD GESTURES
+    // =========================================================================
+    let hudTimer = null;
+    function showGestureHUD(text, icon = 'sparkles') {
+      const hud = document.getElementById('gesture-hud');
+      document.getElementById('gesture-hud-text').textContent = text;
+      document.getElementById('gesture-hud-icon').setAttribute('data-lucide', icon);
+      hud.classList.remove('hidden', 'animate-hud');
+      void hud.offsetWidth;
+      hud.classList.add('animate-hud');
+      lucide.createIcons({ nodes: [hud] });
+      clearTimeout(hudTimer);
+      hudTimer = setTimeout(() => hud.classList.add('hidden'), 920);
+    }
+
+    // 1. Right-Click Drag Mouse Gestures (> 55px) + Marquee Selection
+    let rDrag = { active: false, x: 0, y: 0, triggered: false };
+    let marquee = { active: false, x: 0, y: 0 };
+
+    document.addEventListener('mousedown', (e) => {
+      if (state.isResizingSidebar || e.target.closest('#sidebar-resizer')) return;
+      // Right mouse button (2) -> potential gesture
+      if (e.button === 2 && state.gesturesEnabled) {
+        rDrag = { active: true, x: e.clientX, y: e.clientY, triggered: false };
+      }
+      // Left mouse button (0) on empty workspace -> Marquee Selection
+      if (e.button === 0 && state.marqueeEnabled && e.target.closest('#workspace') && !e.target.closest('.selectable-item, button, input, select, a, #sidebar-resizer')) {
+        marquee = { active: true, x: e.clientX, y: e.clientY };
+        const box = document.getElementById('marquee-box');
+        box.style.left = `${e.clientX}px`;
+        box.style.top = `${e.clientY}px`;
+        box.style.width = '0px';
+        box.style.height = '0px';
+        box.classList.remove('hidden');
+      }
+    });
+
+    document.addEventListener('mousemove', (e) => {
+      if (marquee.active) {
+        const box = document.getElementById('marquee-box');
+        const left = Math.min(marquee.x, e.clientX);
+        const top = Math.min(marquee.y, e.clientY);
+        const width = Math.abs(e.clientX - marquee.x);
+        const height = Math.abs(e.clientY - marquee.y);
+        box.style.left = `${left}px`; box.style.top = `${top}px`;
+        box.style.width = `${width}px`; box.style.height = `${height}px`;
+
+        if (width > 10 || height > 10) {
+          const rect = box.getBoundingClientRect();
+          state.selectedIds.clear();
+          document.querySelectorAll('.selectable-item').forEach(el => {
+            const r = el.getBoundingClientRect();
+            const overlap = !(r.right < rect.left || r.left > rect.right || r.bottom < rect.top || r.top > rect.bottom);
+            if (overlap && el.dataset.id) state.selectedIds.add(el.dataset.id);
+          });
+          renderBulkBar();
+        }
+      }
+    });
+
+    document.addEventListener('mouseup', (e) => {
+      // Mouse side hardware buttons (3 = Back, 4 = Forward)
+      if (state.gesturesEnabled && e.button === 3) { e.preventDefault(); navBack(); showGestureHUD('← Back', 'arrow-left'); }
+      if (state.gesturesEnabled && e.button === 4) { e.preventDefault(); navForward(); showGestureHUD('Forward →', 'arrow-right'); }
+
+      if (marquee.active) {
+        marquee.active = false;
+        document.getElementById('marquee-box').classList.add('hidden');
+        renderFiles();
+        lucide.createIcons();
+      }
+
+      if (rDrag.active && e.button === 2) {
+        rDrag.active = false;
+        const dx = e.clientX - rDrag.x;
+        const dy = e.clientY - rDrag.y;
+        if (Math.hypot(dx, dy) > 55) {
+          rDrag.triggered = true;
+          if (Math.abs(dx) > Math.abs(dy)) {
+            if (dx < 0) { navBack(); showGestureHUD('← Back', 'arrow-left'); }
+            else { navForward(); showGestureHUD('Forward →', 'arrow-right'); }
+          } else {
+            if (dy < 0) { navigateToNav('home'); showGestureHUD('↑ Home', 'home'); }
+            else { document.getElementById('search-input')?.focus(); showGestureHUD('↓ Quick Search', 'search'); }
+          }
+          setTimeout(() => { rDrag.triggered = false; }, 120);
+        }
+      }
+    });
+
+    // Two-finger horizontal trackpad swipe on workspace
+    let swipeCooldown = 0;
+    document.getElementById('workspace')?.addEventListener('wheel', (e) => {
+      if (!state.trackpadSwipeEnabled) return;
+      const now = Date.now();
+      if (now - swipeCooldown < 650) return;
+      if (Math.abs(e.deltaX) > 48 && Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.6) {
+        swipeCooldown = now;
+        if (e.deltaX < 0) { navBack(); showGestureHUD('← Back', 'arrow-left'); }
+        else { navForward(); showGestureHUD('Forward →', 'arrow-right'); }
+      }
+    }, { passive: true });
+
+    // =========================================================================
+    // ENHANCED POMODORO STUDY TIMER + MINI BUBBLE
+    // =========================================================================
+    function playChime() {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(587.33, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.35);
+        gain.gain.setValueAtTime(0.16, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.85);
+        osc.connect(gain); gain.connect(ctx.destination);
+        osc.start(); osc.stop(ctx.currentTime + 0.85);
+      } catch (e) {}
+    }
+
+    function openPomodoroModal() {
+      document.getElementById('pomodoro-modal').classList.remove('hidden');
+      updatePomoUI();
+    }
+
+    function selectPomoMode(mode) {
+      clearInterval(state.pomoInterval);
+      state.pomoRunning = false;
+      state.pomoMode = mode;
+      document.getElementById('pomo-custom-panel').classList.toggle('hidden', mode !== 'custom');
+      const map = {
+        focus: { m: 25, l: 'Focus Session' },
+        jee: { m: 50, l: 'Deep JEE Session' },
+        short: { m: 5, l: 'Short Break' },
+        long: { m: 15, l: 'Long Break' }
+      };
+      if (map[mode]) {
+        state.pomoTotalSec = map[mode].m * 60;
+        state.pomoSeconds = state.pomoTotalSec;
+        state.pomoLabel = map[mode].l;
+      }
+      updatePomoUI();
+    }
+
+    function applyCustomPomodoro() {
+      const mins = Math.max(1, Math.min(180, Number(document.getElementById('pomo-custom-mins').value) || 30));
+      const lbl = document.getElementById('pomo-custom-label').value.trim() || 'Custom Study';
+      clearInterval(state.pomoInterval);
+      state.pomoRunning = false;
+      state.pomoTotalSec = mins * 60;
+      state.pomoSeconds = state.pomoTotalSec;
+      state.pomoLabel = lbl;
+      updatePomoUI();
+      showToast(`Custom timer set: ${mins}m (${lbl})`, 'success');
+    }
+
+    function addFiveMinsPomodoro() {
+      state.pomoSeconds += 300;
+      state.pomoTotalSec += 300;
+      updatePomoUI();
+      showToast('Added +5 minutes to timer', 'info');
+    }
+
+    function togglePomodoro() {
+      if (state.pomoRunning) {
+        clearInterval(state.pomoInterval);
+        state.pomoRunning = false;
+      } else {
+        state.pomoRunning = true;
+        state.pomoInterval = setInterval(() => {
+          state.pomoSeconds--;
+          if (state.pomoSeconds <= 0) {
+            clearInterval(state.pomoInterval);
+            state.pomoRunning = false;
+            state.pomoCompleted++;
+            persistState();
+            playChime();
+            showToast(`🍅 ${state.pomoLabel} Complete!`, 'success');
+            state.pomoSeconds = state.pomoTotalSec;
+          }
+          updatePomoUI();
+        }, 1000);
+      }
+      updatePomoUI();
+    }
+
+    function resetPomodoro() {
+      clearInterval(state.pomoInterval);
+      state.pomoRunning = false;
+      state.pomoSeconds = state.pomoTotalSec;
+      updatePomoUI();
+    }
+
+    function togglePomoBubble(show) {
+      state.pomoBubbleVisible = show;
+      document.getElementById('pomo-mini-bubble').classList.toggle('hidden', !show);
+      document.getElementById('pomo-bubble-toggle').checked = show;
+      lucide.createIcons();
+    }
+
+    function updatePomoUI() {
+      const m = String(Math.floor(state.pomoSeconds / 60)).padStart(2, '0');
+      const s = String(state.pomoSeconds % 60).padStart(2, '0');
+      const str = `${m}:${s}`;
+      document.getElementById('pomo-pill-time').textContent = str;
+      document.getElementById('pomo-studio-time').textContent = str;
+      document.getElementById('pomo-bubble-time').textContent = str;
+      document.getElementById('pomo-studio-label').textContent = state.pomoLabel;
+      document.getElementById('pomo-session-count').textContent = `Completed Sessions: ${state.pomoCompleted}`;
+      document.getElementById('pomo-studio-start').textContent = state.pomoRunning ? 'Pause' : 'Start';
+      document.getElementById('pomo-pill-dot').className = state.pomoRunning ? 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse' : 'w-2 h-2 rounded-full bg-rose-400';
+
+      const pct = state.pomoTotalSec > 0 ? (1 - state.pomoSeconds / state.pomoTotalSec) : 0;
+      document.getElementById('pomo-ring').style.strokeDashoffset = (490.1 * pct).toFixed(1);
+
+      ['focus', 'jee', 'short', 'long', 'custom'].forEach(k => {
+        const el = document.getElementById(`pm-${k}`);
+        if (el) el.className = state.pomoMode === k ? 'py-1.5 rounded-lg bg-blue-600 text-white' : 'py-1.5 rounded-lg text-sub hover:text-main';
+      });
+
+      const pillIcon = document.getElementById('pomo-pill-icon');
+      if (pillIcon) { pillIcon.setAttribute('data-lucide', state.pomoRunning ? 'pause' : 'play'); }
+      const bubIcon = document.getElementById('pomo-bubble-icon');
+      if (bubIcon) { bubIcon.setAttribute('data-lucide', state.pomoRunning ? 'pause' : 'play'); }
+      lucide.createIcons();
+    }
+
+    // Make Mini Pomodoro Bubble Draggable
+    (function dragBubble() {
+      const el = document.getElementById('pomo-mini-bubble');
+      let d = false, ox = 0, oy = 0;
+      el.addEventListener('mousedown', (e) => { if (e.target.closest('button')) return; d = true; ox = e.clientX - el.offsetLeft; oy = e.clientY - el.offsetTop; });
+      window.addEventListener('mousemove', (e) => { if (!d) return; el.style.left = `${e.clientX - ox}px`; el.style.top = `${e.clientY - oy}px`; el.style.right = 'auto'; el.style.bottom = 'auto'; });
+      window.addEventListener('mouseup', () => d = false);
+    })();
+
+    // =========================================================================
+    // GLASS PHOTO VIEWER / LIGHTBOX (ZOOM, ROTATE, SWIPE, DELETE)
+    // =========================================================================
+    function getAllPhotos() {
+      return state.items.filter(i => !i.trashed && i.type === 'media' && i.imgUrl);
+    }
+
+    function openPhotoViewer(id) {
+      const photo = state.items.find(i => i.id === id);
+      if (!photo || !photo.imgUrl) return;
+      state.pvOpenId = id;
+      state.pvZoomLevel = 1;
+      state.pvRotation = 0;
+      renderPhotoViewer();
+      document.getElementById('photo-viewer-modal').classList.remove('hidden');
+    }
+
+    function renderPhotoViewer() {
+      const photo = state.items.find(i => i.id === state.pvOpenId);
+      if (!photo) { closePhotoViewer(); return; }
+      document.getElementById('pv-title').textContent = photo.name;
+      document.getElementById('pv-meta').textContent = `${photo.res || 'HD'} • ${formatBytes(photo.size)} • ${photo.modifiedLabel}`;
+      const img = document.getElementById('pv-img');
+      img.src = photo.imgUrl;
+      img.style.transform = `scale(${state.pvZoomLevel}) rotate(${state.pvRotation}deg)`;
+      document.getElementById('pv-pin-btn').className = photo.pinned ? 'p-2 rounded-xl bg-blue-600 text-white' : 'p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white';
+      lucide.createIcons();
+    }
+
+    function pvZoom(delta) {
+      state.pvZoomLevel = Math.max(0.4, Math.min(3.5, Number((state.pvZoomLevel + delta).toFixed(2))));
+      renderPhotoViewer();
+    }
+    function pvRotate() { state.pvRotation = (state.pvRotation + 90) % 360; renderPhotoViewer(); }
+    function pvReset() { state.pvZoomLevel = 1; state.pvRotation = 0; renderPhotoViewer(); }
+    function pvTogglePin() { togglePin(state.pvOpenId); renderPhotoViewer(); }
+    function pvDownload() {
+      const p = state.items.find(i => i.id === state.pvOpenId);
+      if (!p) return;
+      const a = document.createElement('a'); a.href = p.imgUrl; a.download = p.name; a.click();
+      showToast(`Downloading ${p.name}`, 'info');
+    }
+    function pvNavigate(dir) {
+      const list = getAllPhotos();
+      if (!list.length) return;
+      const idx = list.findIndex(p => p.id === state.pvOpenId);
+      const next = list[(idx + dir + list.length) % list.length];
+      state.pvOpenId = next.id;
+      state.pvZoomLevel = 1; state.pvRotation = 0;
+      renderPhotoViewer();
+      showGestureHUD(dir > 0 ? 'Next Photo →' : '← Prev Photo', dir > 0 ? 'chevron-right' : 'chevron-left');
+    }
+    function pvDelete() {
+      const id = state.pvOpenId;
+      const list = getAllPhotos();
+      const idx = list.findIndex(p => p.id === id);
+      deleteItem(id);
+      const remaining = getAllPhotos();
+      if (remaining.length) {
+        state.pvOpenId = remaining[Math.min(idx, remaining.length - 1)].id;
+        renderPhotoViewer();
+      } else closePhotoViewer();
+    }
+    function closePhotoViewer() {
+      state.pvOpenId = null;
+      document.getElementById('photo-viewer-modal').classList.add('hidden');
+    }
+
+    // Photo Viewer Wheel Zoom & Swipe Left/Right/Down
+    const pvStage = document.getElementById('pv-stage');
+    pvStage.addEventListener('wheel', (e) => {
+      if (!state.pvOpenId) return;
+      e.preventDefault();
+      pvZoom(e.deltaY < 0 ? 0.15 : -0.15);
+    }, { passive: false });
+
+    let pvDrag = null;
+    pvStage.addEventListener('pointerdown', (e) => { if (!e.target.closest('button')) pvDrag = { x: e.clientX, y: e.clientY }; });
+    pvStage.addEventListener('pointerup', (e) => {
+      if (!pvDrag) return;
+      const dx = e.clientX - pvDrag.x, dy = e.clientY - pvDrag.y;
+      pvDrag = null;
+      if (Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy)) pvNavigate(dx < 0 ? 1 : -1);
+      else if (dy > 90) { closePhotoViewer(); showGestureHUD('Closed Viewer', 'x'); }
+    });
+
+    // =========================================================================
+    // APPEARANCE & 5-TAB POP-STYLE SETTINGS MODAL
+    // =========================================================================
+    function applyAppearance() {
+      document.documentElement.setAttribute('data-theme', state.theme);
+      document.documentElement.style.setProperty('--glass-blur', `${state.lowRamMode ? 0 : state.glassBlur}px`);
+      document.documentElement.style.setProperty('--blue-glow', (state.blueGlow / 100).toFixed(2));
+      document.documentElement.style.setProperty('--font-scale', `${state.fontScale}%`);
+      document.body.classList.toggle('low-ram-mode', state.lowRamMode);
+    }
+
+    function openSettings(tab = 'appearance') {
+      state.settingsTab = tab;
+      document.getElementById('settings-modal').classList.remove('hidden');
+      renderSettingsModal();
+    }
+
+    function renderSettingsModal() {
+      const tabs = [
+        { id: 'appearance', label: 'Appearance & Themes', icon: 'palette' },
+        { id: 'ram', label: 'RAM & System', icon: 'cpu' },
+        { id: 'watcher', label: 'Auto-Watcher', icon: 'radar' },
+        { id: 'study', label: 'JEE & Study', icon: 'graduation-cap' },
+        { id: 'gestures', label: 'Gestures & Mouse', icon: 'hand' }
+      ];
+      document.getElementById('settings-tabs').innerHTML = tabs.map(t => `
+        <button onclick="state.settingsTab='${t.id}'; renderSettingsModal();" class="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all ${state.settingsTab===t.id?'bg-blue-600 text-white shadow-md shadow-blue-600/25':'text-sub hover:text-main hover:bg-white/10'}">
+          <i data-lucide="${t.icon}" class="w-3.5 h-3.5"></i><span>${t.label}</span>
+        </button>
+      `).join('');
+      document.getElementById('settings-tab-title').textContent = tabs.find(t => t.id === state.settingsTab)?.label || 'Settings';
+      const body = document.getElementById('settings-tab-body');
+
+      if (state.settingsTab === 'appearance') {
+        body.innerHTML = `
+          <div class="space-y-2.5">
+            <label class="text-xs font-bold text-main">Themes (7 Presets)</label>
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              ${THEMES.map(t => `
+                <button onclick="state.theme='${t.id}'; applyAppearance(); persistState(); renderSettingsModal();" class="text-left p-2.5 rounded-xl glass-card ${state.theme===t.id?'ring-2 ring-blue-500 border-blue-400':''}">
+                  <div class="h-7 rounded-lg bg-gradient-to-br ${t.swatch} mb-1.5 border border-white/15"></div>
+                  <p class="text-xs font-bold text-main truncate">${t.name}</p>
+                  <p class="text-[10px] text-sub truncate">${t.desc}</p>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+          <div class="p-3.5 rounded-2xl glass-card space-y-2">
+            <div class="flex justify-between items-center"><span class="text-xs font-semibold text-main">Apple Glass Blur</span><div class="flex items-center gap-2"><span class="text-xs font-mono-code font-bold text-blue-400">${state.glassBlur}px</span><button onclick="state.glassBlur=state.glassBlur>0?0:24; applyAppearance(); persistState(); renderSettingsModal();" class="px-2 py-0.5 rounded text-[10px] bg-white/10 text-sub hover:text-main">${state.glassBlur===0?'On':'Off'}</button></div></div>
+            <input type="range" min="0" max="40" value="${state.glassBlur}" oninput="state.glassBlur=Number(this.value); applyAppearance(); persistState(); renderSettingsModal();" class="w-full" />
+          </div>
+          <div class="p-3.5 rounded-2xl glass-card space-y-2">
+            <div class="flex justify-between items-center"><span class="text-xs font-semibold text-main">Blue Glow / Ambient Aura</span><div class="flex items-center gap-2"><span class="text-xs font-mono-code font-bold text-blue-400">${state.blueGlow}%</span><button onclick="state.blueGlow=state.blueGlow>0?0:60; applyAppearance(); persistState(); renderSettingsModal();" class="px-2 py-0.5 rounded text-[10px] bg-white/10 text-sub hover:text-main">${state.blueGlow===0?'On':'Off'}</button></div></div>
+            <input type="range" min="0" max="100" value="${state.blueGlow}" oninput="state.blueGlow=Number(this.value); applyAppearance(); persistState(); renderSettingsModal();" class="w-full" />
+          </div>
+          <div class="p-3.5 rounded-2xl glass-card space-y-2">
+            <div class="flex justify-between items-center"><div><span class="text-xs font-semibold text-main block">Font Size &amp; UI Zoom</span><span class="text-[10px] text-dim">Exclusively controlled here in Settings</span></div><div class="flex items-center gap-2"><span class="text-xs font-mono-code font-bold text-blue-400">${state.fontScale}%</span><button onclick="state.fontScale=100; applyAppearance(); persistState(); renderSettingsModal();" class="px-2 py-0.5 rounded text-[10px] bg-white/10 text-sub hover:text-main">Reset</button></div></div>
+            <input type="range" min="80" max="135" step="5" value="${state.fontScale}" oninput="state.fontScale=Number(this.value); applyAppearance(); persistState(); renderSettingsModal();" class="w-full" />
+          </div>
+          <div class="p-3.5 rounded-2xl glass-card space-y-2.5">
+            <div class="flex justify-between items-center">
+              <div><span class="text-xs font-semibold text-main block">Left Sidebar Width</span><span class="text-[10px] text-dim">Drag sidebar border or adjust here (${SIDEBAR_MIN_WIDTH}px–${SIDEBAR_MAX_WIDTH}px)</span></div>
+              <div class="flex items-center gap-2">
+                <span class="text-xs font-mono-code font-bold text-blue-400">${state.sidebarWidth}px</span>
+                <button onclick="toggleSidebar(); renderSettingsModal();" class="px-2 py-0.5 rounded text-[10px] bg-white/10 text-sub hover:text-main">${state.sidebarOpen?'Hide':'Show'}</button>
+              </div>
+            </div>
+            <input type="range" min="${SIDEBAR_MIN_WIDTH}" max="${SIDEBAR_MAX_WIDTH}" step="5" value="${state.sidebarWidth}" oninput="setSidebarWidth(this.value); renderSettingsModal();" class="w-full" />
+          </div>
+        `;
+      } else if (state.settingsTab === 'ram') {
+        const cur = state.ramHistory[state.ramHistory.length - 1] || 42.4;
+        body.innerHTML = `
+          <div class="p-4 rounded-2xl glass-card space-y-3">
+            <div class="flex items-end justify-between"><div><span class="text-[11px] text-sub">Live HYDROGEN RAM</span><p id="settings-ram-total" class="text-2xl font-extrabold font-mono-code text-cyan-400">${cur} MB</p></div><span class="text-[11px] font-mono-code text-dim">${performance.memory?'Chrome Heap Live':'Smart Telemetry'}</span></div>
+            <svg viewBox="0 0 320 64" class="w-full h-16 overflow-visible"><polyline id="settings-ram-line" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points="0,40 320,40"></polyline></svg>
+          </div>
+          <div class="flex items-center justify-between p-3.5 rounded-2xl glass-card"><div><p class="text-xs font-semibold text-main">Low-RAM / Battery Mode</p><p class="text-[11px] text-sub">Disables heavy glass blur &amp; animations</p></div><input type="checkbox" ${state.lowRamMode?'checked':''} onchange="state.lowRamMode=this.checked; applyAppearance(); persistState(); renderSettingsModal();" class="w-4 h-4 accent-blue-500 cursor-pointer" /></div>
+          <button onclick="optimizeRam()" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center justify-center gap-2"><i data-lucide="zap" class="w-4 h-4"></i> Optimize &amp; Free RAM</button>
+        `;
+        updateRamMetrics();
+      } else if (state.settingsTab === 'watcher') {
+        body.innerHTML = `
+          <div class="p-3.5 rounded-2xl glass-card space-y-3">
+            <div class="flex items-center justify-between"><div><p class="text-xs font-bold text-main">Smart Auto-Watcher</p><p class="text-[11px] text-sub">Auto-sorts downloads into JEE folders &amp; Screenshots</p></div><input type="checkbox" ${state.watcherActive?'checked':''} onchange="state.watcherActive=this.checked; persistState(); renderAll(); renderSettingsModal();" class="w-4 h-4 accent-blue-500 cursor-pointer" /></div>
+            <button onclick="simulateDownload()" class="w-full py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold">Simulate Download Now</button>
+          </div>
+          <div class="space-y-1.5">${state.watcherRules.map(r => `<div class="px-3 py-2 rounded-xl glass-card text-[11px] flex justify-between"><span class="font-mono-code text-blue-300 truncate">${r.keyword}</span><strong class="text-main shrink-0 ml-2">${state.items.find(i=>i.id===r.folderId)?.name||'Inbox'}</strong></div>`).join('')}</div>
+        `;
+      } else if (state.settingsTab === 'study') {
+        body.innerHTML = `
+          <div class="p-3.5 rounded-2xl glass-card space-y-2.5">
+            <label class="text-xs font-bold text-main block">JEE Exam Countdown</label>
+            <div class="grid grid-cols-2 gap-2">
+              <input type="text" value="${state.examName}" oninput="state.examName=this.value; persistState(); renderAll();" class="px-3 py-1.5 text-xs rounded-xl bg-black/15 border border-glass text-main" />
+              <input type="date" value="${state.examDate}" onchange="state.examDate=this.value; persistState(); renderAll();" class="px-3 py-1.5 text-xs rounded-xl bg-black/15 border border-glass text-main" />
+            </div>
+          </div>
+          <div class="p-3.5 rounded-2xl glass-card flex items-center justify-between"><div><p class="text-xs font-semibold text-main">Show Study Dashboard on Home</p><p class="text-[11px] text-sub">Exam countdown &amp; syllabus bar</p></div><input type="checkbox" ${state.showStudyDashboard?'checked':''} onchange="state.showStudyDashboard=this.checked; persistState(); renderAll();" class="w-4 h-4 accent-blue-500 cursor-pointer" /></div>
+        `;
+      } else if (state.settingsTab === 'gestures') {
+        body.innerHTML = `
+          <div class="space-y-2.5">
+            <label class="flex items-center justify-between p-3.5 rounded-2xl glass-card cursor-pointer"><div><p class="text-xs font-semibold text-main">Right-Click Drag Mouse Gestures</p><p class="text-[11px] text-sub">Hold right mouse button &amp; drag Left/Right/Up/Down</p></div><input type="checkbox" ${state.gesturesEnabled?'checked':''} onchange="state.gesturesEnabled=this.checked; persistState();" class="w-4 h-4 accent-blue-500" /></label>
+            <label class="flex items-center justify-between p-3.5 rounded-2xl glass-card cursor-pointer"><div><p class="text-xs font-semibold text-main">Trackpad Two-Finger Horizontal Swipe</p><p class="text-[11px] text-sub">Swipe left/right on touchpad to navigate Back/Forward</p></div><input type="checkbox" ${state.trackpadSwipeEnabled?'checked':''} onchange="state.trackpadSwipeEnabled=this.checked; persistState();" class="w-4 h-4 accent-blue-500" /></label>
+            <label class="flex items-center justify-between p-3.5 rounded-2xl glass-card cursor-pointer"><div><p class="text-xs font-semibold text-main">Mouse Marquee (Rubber-Band) Multi-Select</p><p class="text-[11px] text-sub">Click &amp; drag on empty space to select multiple items</p></div><input type="checkbox" ${state.marqueeEnabled?'checked':''} onchange="state.marqueeEnabled=this.checked; persistState();" class="w-4 h-4 accent-blue-500" /></label>
+          </div>
+          <div class="p-4 rounded-2xl glass-card space-y-1.5 text-xs">
+            <p class="font-bold text-main mb-2">Gesture Cheat-Sheet</p>
+            <p class="text-sub">• <strong class="text-main">Right-Drag Left / Right:</strong> Navigate Back / Forward</p>
+            <p class="text-sub">• <strong class="text-main">Right-Drag Up / Down:</strong> Go Home / Focus Search</p>
+            <p class="text-sub">• <strong class="text-main">Photo Viewer:</strong> Mouse Wheel to Zoom, Swipe Left/Right to switch, Swipe Down to close</p>
+            <p class="text-sub">• <strong class="text-main">Mouse Side Buttons:</strong> Back &amp; Forward navigation</p>
+          </div>
+        `;
+      }
+      lucide.createIcons();
+    }
+
+    // =========================================================================
+    // THIS PC FLOATING WINDOW
+    // =========================================================================
+    function openThisPC() { state.pcOpen = true; state.pcMinimized = false; document.getElementById('thispc-window').classList.remove('hidden'); document.getElementById('thispc-minimized-pill').classList.add('hidden'); renderThisPC(); }
+    function closeThisPC() { state.pcOpen = false; state.pcMinimized = false; document.getElementById('thispc-window').classList.add('hidden'); document.getElementById('thispc-minimized-pill').classList.add('hidden'); }
+    function minimizeThisPC() { state.pcMinimized = true; document.getElementById('thispc-window').classList.add('hidden'); document.getElementById('thispc-minimized-pill').classList.remove('hidden'); lucide.createIcons(); }
+    function restoreThisPC() { state.pcMinimized = false; document.getElementById('thispc-window').classList.remove('hidden'); document.getElementById('thispc-minimized-pill').classList.add('hidden'); renderThisPC(); }
+    function toggleMaximizeThisPC() {
+      const w = document.getElementById('thispc-window'); state.pcMaximized = !state.pcMaximized;
+      if (state.pcMaximized) { w.style.top='12px'; w.style.left='12px'; w.style.width='calc(100vw - 24px)'; w.style.height='calc(100vh - 24px)'; }
+      else { w.style.width='min(860px, 92vw)'; w.style.height='min(560px, 82vh)'; w.style.top='8vh'; w.style.left='max(4vw, calc(50vw - 430px))'; }
+    }
+    function pcOpenFolder(id, push = true) {
+      state.pcFolderId = id;
+      if (push) { state.pcHistory = state.pcHistory.slice(0, state.pcHistoryIdx + 1); state.pcHistory.push(id); state.pcHistoryIdx = state.pcHistory.length - 1; }
+      renderThisPC();
+    }
+    function pcNavBack() { if (state.pcHistoryIdx > 0) { state.pcHistoryIdx--; pcOpenFolder(state.pcHistory[state.pcHistoryIdx], false); } }
+    function pcNavUp() { if (!state.pcFolderId) return; if (DRIVES.some(d => d.id === state.pcFolderId)) { pcOpenFolder(null); return; } const c = state.items.find(i => i.id === state.pcFolderId); pcOpenFolder(c ? c.parentId : null); }
+
+    function renderThisPC() {
+      if (!state.pcOpen || state.pcMinimized) return;
+      document.getElementById('pc-back-btn').disabled = state.pcHistoryIdx <= 0;
+      document.getElementById('pc-up-btn').disabled = state.pcFolderId === null;
+      const drv = DRIVES.find(d => d.id === state.pcFolderId);
+      const fld = state.items.find(i => i.id === state.pcFolderId);
+      document.getElementById('pc-breadcrumbs').innerHTML = `<button onclick="pcOpenFolder(null)" class="text-sub hover:text-main">This PC</button>${drv||fld?`<i data-lucide="chevron-right" class="w-3 h-3 text-dim"></i><span class="font-bold text-main truncate">${(drv||fld).name}</span>`:''}`;
+      const body = document.getElementById('thispc-body');
+      if (state.pcFolderId === null) {
+        body.innerHTML = `<div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">${DRIVES.map(d => {
+          const pct = Math.round((d.usedGB / d.totalGB) * 100);
+          return `<div onclick="pcOpenFolder('${d.id}')" class="glass-card rounded-2xl p-4 cursor-pointer hover:-translate-y-0.5"><div class="flex items-center gap-3 mb-3"><div class="w-10 h-10 rounded-xl bg-gradient-to-br ${d.color} text-white flex items-center justify-center"><i data-lucide="${d.icon}" class="w-5 h-5"></i></div><div class="min-w-0"><p class="text-xs font-bold text-main truncate">${d.name}</p><p class="text-[11px] text-sub truncate">${d.subtitle}</p></div></div><div class="w-full h-2 rounded-full bg-white/10 overflow-hidden mb-1"><div class="h-full bg-gradient-to-r ${d.color}" style="width:${pct}%"></div></div><div class="flex justify-between text-[10px] font-mono-code text-dim"><span>${d.usedGB} GB used</span><span>${d.totalGB - d.usedGB} GB free</span></div></div>`;
+        }).join('')}</div>`;
+      } else {
+        const list = state.items.filter(i => !i.trashed && i.parentId === state.pcFolderId);
+        body.innerHTML = list.length ? `<div class="grid grid-cols-2 sm:grid-cols-4 gap-3">${list.map(i => `
+          <div ondblclick="${i.isFolder?`pcOpenFolder('${i.id}')`:i.imgUrl?`openPhotoViewer('${i.id}')`:`openQuickLook('${i.id}')`}" oncontextmenu="openItemContextMenu(event,'${i.id}','thispc')" class="p-3 rounded-xl glass-card cursor-pointer text-center">
+            ${i.imgUrl ? `<img src="${i.imgUrl}" class="h-16 w-full object-cover rounded-lg mb-2" />` : `<div class="h-14 flex items-center justify-center mb-1"><i data-lucide="${i.isFolder?(i.icon||'folder'):'file-text'}" class="w-8 h-8 ${i.isFolder?'text-blue-400':'text-sub'}"></i></div>`}
+            <p class="text-xs font-semibold text-main truncate">${i.name}</p>
+          </div>`).join('')}</div>` : `<p class="text-xs text-sub text-center py-10">Empty folder. Click New Folder to add one.</p>`;
+      }
+      lucide.createIcons();
+    }
+
+    (function dragPC() {
+      const w = document.getElementById('thispc-window'), b = document.getElementById('thispc-titlebar');
+      let d = false, ox = 0, oy = 0;
+      b.addEventListener('mousedown', (e) => { if (e.target.closest('button') || state.pcMaximized) return; d = true; ox = e.clientX - w.offsetLeft; oy = e.clientY - w.offsetTop; });
+      window.addEventListener('mousemove', (e) => { if (!d) return; w.style.left = `${Math.max(0, e.clientX - ox)}px`; w.style.top = `${Math.max(0, e.clientY - oy)}px`; });
+      window.addEventListener('mouseup', () => d = false);
+    })();
+
+    // =========================================================================
+    // MAIN EXPLORER RENDERING & FILE OPERATIONS
+    // =========================================================================
+    function formatBytes(b) { if (!b) return '0 B'; const u = ['B', 'KB', 'MB', 'GB']; const i = Math.floor(Math.log(b) / Math.log(1024)); return (b / Math.pow(1024, i)).toFixed(1) + ' ' + u[i]; }
+
+    function getFilteredItems() {
+      let list = state.items.filter(item => {
+        if (state.activeNav === 'trash') return item.trashed;
+        if (item.trashed) return false;
+        if (state.currentFolderId !== null) { if (item.parentId !== state.currentFolderId) return false; }
+        else {
+          if (state.activeNav === 'photos') return item.parentId === 'f-photos';
+          if (state.activeNav === 'starred' && !item.starred) return false;
+          if (state.activeNav === 'inbox' && item.parentId !== 'f-inbox') return false;
+          if (state.activeNav === 'home' && !state.searchQuery && state.filterType === 'all') {
+            if (!DRIVES.some(d => d.id === item.parentId) && item.isFolder) return false;
+            if (item.parentId === 'f-photos') return false; // Keep home clean; photos live in Screenshots & Photos
+          }
+        }
+        if (state.filterType !== 'all') {
+          if (state.filterType === 'folder' && !item.isFolder) return false;
+          if (state.filterType !== 'folder' && item.type !== state.filterType) return false;
+        }
+        if (state.searchQuery.trim()) {
+          const q = state.searchQuery.toLowerCase();
+          if (!item.name.toLowerCase().includes(q) && !(item.content || '').toLowerCase().includes(q)) return false;
+        }
+        return true;
+      });
+      list.sort((a, b) => (b.isFolder - a.isFolder) || (state.sortBy === 'name' ? a.name.localeCompare(b.name) : state.sortBy === 'size' ? b.size - a.size : b.modified - a.modified));
+      return list;
+    }
+
+    function renderAll() {
+      renderSidebar();
+      renderHeader();
+      renderHomeSections();
+      renderFiles();
+      renderInspector();
+      renderBulkBar();
+      if (state.pcOpen) renderThisPC();
+      lucide.createIcons();
+    }
+
+    function renderSidebar() {
+      const active = state.items.filter(i => !i.trashed);
+      const photoCount = active.filter(i => i.parentId === 'f-photos').length;
+      const navs = [
+        { id: 'home', label: 'Home', icon: 'home', count: null },
+        { id: 'photos', label: 'Screenshots & Photos', icon: 'images', count: photoCount },
+        { id: 'all', label: 'All Files', icon: 'layers', count: active.length },
+        { id: 'starred', label: 'Starred', icon: 'star', count: active.filter(i => i.starred).length },
+        { id: 'inbox', label: 'Auto-Watcher Inbox', icon: 'inbox', count: active.filter(i => i.parentId === 'f-inbox').length },
+        { id: 'trash', label: 'Trash', icon: 'trash-2', count: state.items.filter(i => i.trashed).length }
+      ];
+      document.getElementById('primary-nav').innerHTML = navs.map(n => {
+        const isAct = state.activeNav === n.id && state.currentFolderId === null;
+        return `<button onclick="navigateToNav('${n.id}')" class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all ${isAct?'bg-blue-600 text-white shadow-md shadow-blue-600/25':'text-sub hover:text-main hover:bg-white/10'}"><span class="flex items-center gap-2 truncate"><i data-lucide="${n.icon}" class="w-3.5 h-3.5 shrink-0"></i><span class="truncate">${n.label}</span></span>${n.count!==null&&n.count>0?`<span class="text-[10px] px-1.5 py-0.5 rounded-md ${isAct?'bg-white/20 text-white':'bg-white/10 text-dim'}">${n.count}</span>`:''}</button>`;
+      }).join('');
+
+      const pinnedFolders = active.filter(i => i.isFolder && i.pinned);
+      document.getElementById('sidebar-pinned-count').textContent = `${pinnedFolders.length}/${MAX_PINNED_FOLDERS}`;
+      document.getElementById('sidebar-pinned-list').innerHTML = pinnedFolders.map(p => `
+        <div class="group flex items-center justify-between px-2 py-1.5 rounded-xl hover:bg-white/10 text-xs cursor-pointer min-w-0" onclick="openFolder('${p.id}')">
+          <span class="flex items-center gap-2 truncate text-sub group-hover:text-main min-w-0"><i data-lucide="${p.icon||'folder'}" class="w-3.5 h-3.5 text-blue-400 shrink-0"></i><span class="truncate">${p.name}</span></span>
+          <button onclick="event.stopPropagation(); togglePin('${p.id}')" class="opacity-0 group-hover:opacity-100 text-dim hover:text-rose-400 p-0.5 shrink-0" title="Unpin"><i data-lucide="x" class="w-3 h-3"></i></button>
+        </div>
+      `).join('');
+    }
+
+    function renderHeader() {
+      document.getElementById('back-btn').disabled = state.historyIdx <= 0;
+      document.getElementById('fwd-btn').disabled = state.historyIdx >= state.history.length - 1;
+      const labels = { home: 'Home', photos: 'Screenshots & Photos', all: 'All Files', starred: 'Starred', inbox: 'Auto-Watcher Inbox', trash: 'Trash' };
+      const crumbs = [{ label: labels[state.activeNav] || 'Home', id: null }];
+      if (state.currentFolderId) {
+        const fld = state.items.find(i => i.id === state.currentFolderId);
+        if (fld) crumbs.push({ label: fld.name, id: fld.id });
+      }
+      document.getElementById('breadcrumbs').innerHTML = crumbs.map((c, idx) => `
+        ${idx > 0 ? `<i data-lucide="chevron-right" class="w-3 h-3 text-dim shrink-0"></i>` : ''}
+        <button onclick="openFolder(${c.id ? `'${c.id}'` : 'null'})" class="truncate px-1.5 py-0.5 rounded-md ${idx === crumbs.length - 1 ? 'font-bold text-main' : 'text-sub hover:text-main hover:bg-white/10'}">${c.label}</button>
+      `).join('');
+
+      const pills = [
+        { id: 'all', label: 'All' },
+        { id: 'folder', label: 'Folders' },
+        { id: 'media', label: 'Photos' },
+        { id: 'pdf', label: 'PDFs' },
+        { id: 'code', label: 'Code' }
+      ];
+      document.getElementById('filter-pills').innerHTML = pills.map(p => `
+        <button onclick="state.filterType='${p.id}'; renderAll();" class="px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap transition-all ${state.filterType === p.id ? 'bg-blue-600 text-white shadow-sm' : 'glass-card text-sub hover:text-main'}">${p.label}</button>
+      `).join('');
+
+      const gBtn = document.getElementById('view-grid-btn');
+      const lBtn = document.getElementById('view-list-btn');
+      gBtn.className = state.viewMode === 'grid' ? 'p-1 rounded-md bg-blue-600 text-white' : 'p-1 rounded-md text-sub hover:text-main';
+      lBtn.className = state.viewMode === 'list' ? 'p-1 rounded-md bg-blue-600 text-white' : 'p-1 rounded-md text-sub hover:text-main';
+    }
+
+    function renderHomeSections() {
+      const isHome = state.activeNav === 'home' && state.currentFolderId === null && !state.searchQuery && state.filterType === 'all';
+      document.getElementById('study-dashboard-strip').classList.toggle('hidden', !isHome || !state.showStudyDashboard);
+      if (isHome && state.showStudyDashboard) {
+        document.getElementById('exam-name-label').textContent = state.examName;
+        document.getElementById('exam-date-label').textContent = `Target: ${state.examDate}`;
+        const diff = Math.max(0, Math.ceil((new Date(state.examDate) - new Date()) / (1000 * 60 * 60 * 24)));
+        document.getElementById('exam-days-left').textContent = diff;
+
+        const studyFiles = state.items.filter(i => !i.isFolder && !i.trashed);
+        const revised = studyFiles.filter(i => i.revised).length;
+        const pct = studyFiles.length ? Math.round((revised / studyFiles.length) * 100) : 0;
+        document.getElementById('overall-revision-text').textContent = `${pct}%`;
+        document.getElementById('overall-revision-bar').style.width = `${pct}%`;
+        document.getElementById('home-watcher-sub').textContent = state.watcherActive ? 'Active • Sorting downloads' : 'Paused • Click Settings to enable';
+      }
+
+      const pinnedFolders = state.items.filter(i => !i.trashed && i.isFolder && i.pinned);
+      document.getElementById('home-pinned-section').classList.toggle('hidden', !isHome);
+      if (isHome) {
+        document.getElementById('home-pinned-counter').textContent = `Pinned Folders (${pinnedFolders.length} / ${MAX_PINNED_FOLDERS})`;
+        const cardsHtml = pinnedFolders.slice(0, MAX_PINNED_FOLDERS).map(p => {
+          const count = state.items.filter(c => !c.trashed && c.parentId === p.id).length;
+          return `
+            <div onclick="openFolder('${p.id}')" oncontextmenu="openItemContextMenu(event,'${p.id}','main')" class="group glass-card rounded-2xl p-3 flex items-center justify-between gap-2 cursor-pointer hover:-translate-y-0.5 min-w-0">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <div class="w-9 h-9 rounded-xl ${p.accent || 'bg-blue-500/20 text-blue-400'} flex items-center justify-center shrink-0">
+                  <i data-lucide="${p.icon || 'folder'}" class="w-4 h-4"></i>
+                </div>
+                <div class="min-w-0">
+                  <p class="text-xs font-bold text-main truncate">${p.name}</p>
+                  <p class="text-[10px] text-sub">${count} ${count === 1 ? 'item' : 'items'}</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                <button onclick="event.stopPropagation(); togglePin('${p.id}')" class="p-1 text-blue-400 hover:bg-white/10 rounded-lg" title="Unpin"><i data-lucide="pin-off" class="w-3.5 h-3.5"></i></button>
+                <button onclick="event.stopPropagation(); deleteItem('${p.id}')" class="p-1 text-rose-400 hover:bg-rose-500/15 rounded-lg" title="Delete"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        const addSlotHtml = pinnedFolders.length < MAX_PINNED_FOLDERS ? `
+          <button onclick="openPinPickerModal()" class="rounded-2xl p-3 border-2 border-dashed border-glass hover:border-blue-400/60 hover:bg-blue-500/10 flex items-center justify-center gap-2 text-xs font-semibold text-sub hover:text-blue-300 transition-all min-h-[60px]">
+            <i data-lucide="plus" class="w-4 h-4"></i>
+            <span>Pin Folder (${pinnedFolders.length}/${MAX_PINNED_FOLDERS})</span>
+          </button>
+        ` : '';
+
+        document.getElementById('home-pinned-grid').innerHTML = cardsHtml + addSlotHtml;
+      }
+    }
+
+    function renderFiles() {
+      const items = getFilteredItems();
+      const container = document.getElementById('files-container');
+      const empty = document.getElementById('empty-state');
+      const isPhotosView = state.activeNav === 'photos' || state.currentFolderId === 'f-photos';
+
+      document.getElementById('files-section-title').textContent = isPhotosView
+        ? 'Screenshots & Photos'
+        : state.activeNav === 'trash'
+          ? 'Trash'
+          : 'Files & Folders';
+      document.getElementById('files-count-badge').textContent = items.length;
+      document.getElementById('upload-photo-btn').classList.toggle('hidden', !isPhotosView);
+      document.getElementById('trash-actions').classList.toggle('hidden', state.activeNav !== 'trash' || items.length === 0);
+
+      if (items.length === 0) {
+        container.innerHTML = '';
+        empty.classList.remove('hidden');
+        return;
+      }
+      empty.classList.add('hidden');
+
+      if (state.viewMode === 'grid') {
+        container.className = 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3.5';
+        container.innerHTML = items.map(item => {
+          const isSel = state.selectedIds.has(item.id);
+          const isInsp = state.inspectedId === item.id;
+          const thumb = item.imgUrl
+            ? `<img src="${item.imgUrl}" alt="${item.name}" class="h-28 w-full object-cover rounded-xl mb-2.5 border border-glass" />`
+            : `<div class="h-24 rounded-xl bg-white/5 border border-glass flex items-center justify-center mb-2.5 relative">
+                 <i data-lucide="${item.isFolder ? (item.icon || 'folder') : 'file-text'}" class="w-7 h-7 ${item.isFolder ? 'text-blue-400' : 'text-sub'}"></i>
+                 ${!item.isFolder ? `<span class="absolute bottom-2 right-2 px-1.5 py-0.5 rounded text-[9px] font-mono-code font-bold bg-black/30 text-sub">${item.ext || 'FILE'}</span>` : ''}
+               </div>`;
+
+          return `
+            <div data-id="${item.id}" onclick="state.inspectedId='${item.id}'; renderFiles(); renderInspector(); lucide.createIcons();" ondblclick="${item.isFolder ? `openFolder('${item.id}')` : item.imgUrl ? `openPhotoViewer('${item.id}')` : `openQuickLook('${item.id}')`}" oncontextmenu="openItemContextMenu(event,'${item.id}','main')" class="selectable-item group relative p-3 rounded-2xl glass-card cursor-pointer ${isInsp ? 'ring-2 ring-blue-500 border-blue-400/60' : isSel ? 'ring-1 ring-blue-400' : ''}">
+              <input type="checkbox" ${isSel ? 'checked' : ''} onclick="event.stopPropagation(); toggleSelect('${item.id}')" class="absolute top-5 left-5 z-10 w-3.5 h-3.5 accent-blue-500 cursor-pointer ${isSel ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'} transition-opacity" />
+              <div class="absolute top-4 right-4 z-10 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                <button onclick="event.stopPropagation(); togglePin('${item.id}')" class="p-1 rounded-lg bg-black/50 ${item.pinned ? 'text-blue-400' : 'text-white'} hover:bg-blue-600" title="${item.pinned ? 'Unpin' : 'Pin'}"><i data-lucide="pin" class="w-3.5 h-3.5"></i></button>
+                <button onclick="event.stopPropagation(); deleteItem('${item.id}')" class="p-1 rounded-lg bg-black/50 text-rose-300 hover:bg-rose-600 hover:text-white" title="Delete"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+              </div>
+              ${thumb}
+              <p class="text-xs font-bold text-main truncate" title="${item.name}">${item.name}</p>
+              <p class="text-[10px] text-sub mt-0.5">${item.isFolder ? 'Folder' : formatBytes(item.size)} · ${item.modifiedLabel}</p>
+            </div>
+          `;
+        }).join('');
+      } else {
+        container.className = 'glass-card rounded-2xl overflow-hidden';
+        container.innerHTML = `<table class="w-full text-left text-xs"><thead><tr class="border-b border-glass text-[10px] uppercase text-dim"><th class="py-2.5 pl-4 w-8"></th><th class="py-2.5 px-2">Name</th><th class="py-2.5 px-2">Size</th><th class="py-2.5 pr-4 text-right">Actions</th></tr></thead><tbody class="divide-y divide-white/5">${items.map(item => `
+          <tr data-id="${item.id}" onclick="state.inspectedId='${item.id}'; renderInspector(); lucide.createIcons();" ondblclick="${item.isFolder ? `openFolder('${item.id}')` : item.imgUrl ? `openPhotoViewer('${item.id}')` : `openQuickLook('${item.id}')`}" oncontextmenu="openItemContextMenu(event,'${item.id}','main')" class="selectable-item hover:bg-white/5 cursor-pointer">
+            <td class="py-2.5 pl-4"><input type="checkbox" ${state.selectedIds.has(item.id) ? 'checked' : ''} onclick="event.stopPropagation(); toggleSelect('${item.id}')" class="accent-blue-500" /></td>
+            <td class="py-2.5 px-2 font-semibold text-main flex items-center gap-2">${item.imgUrl ? `<img src="${item.imgUrl}" class="w-6 h-6 rounded object-cover"/>` : `<i data-lucide="${item.isFolder ? 'folder' : 'file-text'}" class="w-4 h-4 ${item.isFolder ? 'text-blue-400' : 'text-sub'}"></i>`}${item.name}</td>
+            <td class="py-2.5 px-2 text-sub">${item.isFolder ? 'Folder' : formatBytes(item.size)}</td>
+            <td class="py-2.5 pr-4 text-right whitespace-nowrap">
+              <button onclick="event.stopPropagation(); togglePin('${item.id}')" class="p-1 ${item.pinned ? 'text-blue-400' : 'text-dim hover:text-main'}"><i data-lucide="pin" class="w-3.5 h-3.5"></i></button>
+              <button onclick="event.stopPropagation(); deleteItem('${item.id}')" class="p-1 text-dim hover:text-rose-400"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+            </td>
+          </tr>`).join('')}</tbody></table>`;
+      }
+    }
+
+    function renderInspector() {
+      const panel = document.getElementById('inspector-panel');
+      if (!state.inspectorOpen) { panel.classList.add('hidden'); panel.classList.remove('flex', 'xl:flex'); return; }
+      panel.classList.remove('hidden'); panel.classList.add('flex');
+      const item = state.items.find(i => i.id === state.inspectedId);
+      const box = document.getElementById('inspector-content');
+      if (!item) { box.innerHTML = `<p class="text-xs text-dim text-center py-10">Select an item to inspect</p>`; return; }
+      box.innerHTML = `
+        <div class="space-y-4">
+          ${item.imgUrl ? `<img src="${item.imgUrl}" onclick="openPhotoViewer('${item.id}')" class="w-full h-40 object-cover rounded-2xl cursor-pointer border border-glass hover:opacity-90" />` : ''}
+          <div class="p-3.5 rounded-2xl glass-card space-y-1.5">
+            <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-500/20 text-blue-400">${item.isFolder?'FOLDER':(item.ext||'FILE')}</span>
+            <h3 class="text-sm font-bold text-main break-all">${item.name}</h3>
+            <p class="text-[11px] text-sub">${item.res?item.res+' · ':''}${formatBytes(item.size)} · ${item.modifiedLabel}</p>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <button onclick="togglePin('${item.id}')" class="py-2 rounded-xl glass-card text-xs font-semibold ${item.pinned?'text-blue-400 border-blue-400/50':'text-main'}">${item.pinned?'Unpin':'Pin Item'}</button>
+            <button onclick="openRenameModal('${item.id}')" class="py-2 rounded-xl glass-card text-xs font-semibold text-main">Rename</button>
+            ${!item.isFolder?`<button onclick="${item.imgUrl?`openPhotoViewer('${item.id}')`:`openQuickLook('${item.id}')`}" class="py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold">${item.imgUrl?'View Photo':'Quick Look'}</button>`:''}
+            <button onclick="deleteItem('${item.id}')" class="py-2 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 text-xs font-semibold">Delete</button>
+          </div>
+          ${item.content?`<pre class="p-3 rounded-2xl bg-black/20 border border-glass font-mono-code text-[11px] text-sub whitespace-pre-wrap max-h-44 overflow-y-auto">${item.content}</pre>`:''}
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // NEW FOLDER, DELETE, PIN, CONTEXT MENUS, UPLOAD, RAM
+    // =========================================================================
+    function openNewFolderModal(target = 'main') { state.newFolderTarget = target; const inp = document.getElementById('new-folder-name'); inp.value = ''; document.getElementById('new-folder-modal').classList.remove('hidden'); setTimeout(() => inp.focus(), 50); }
+    function createNewFolder() {
+      const name = document.getElementById('new-folder-name').value.trim(); if (!name) return;
+      const parentId = state.newFolderTarget === 'thispc' ? (state.pcFolderId || 'd-e') : (state.currentFolderId || 'd-e');
+      state.items.unshift({ id: 'f-' + Date.now(), parentId, name, isFolder: true, type: 'folder', size: 0, modified: Date.now(), modifiedLabel: 'Just now', pinned: false, starred: false, trashed: false, icon: 'folder' });
+      closeModal('new-folder-modal'); showToast(`Created folder "${name}"`, 'success'); renderAll();
+    }
+
+    function togglePin(id) {
+      const i = state.items.find(x => x.id === id);
+      if (!i) return;
+      if (!i.pinned && i.isFolder) {
+        const pinnedCount = state.items.filter(x => !x.trashed && x.isFolder && x.pinned).length;
+        if (pinnedCount >= MAX_PINNED_FOLDERS) {
+          showToast('Quick Access limit reached (8/8). Unpin a folder first to add another.', 'danger');
+          return;
+        }
+      }
+      i.pinned = !i.pinned;
+      showToast(i.pinned ? `Pinned "${i.name}" to Quick Access` : `Unpinned "${i.name}"`, 'info');
+      renderAll();
+      if (!document.getElementById('pin-picker-modal').classList.contains('hidden')) renderPinPickerModal();
+    }
+
+    function openPinPickerModal() {
+      document.getElementById('pin-picker-modal').classList.remove('hidden');
+      renderPinPickerModal();
+    }
+
+    function renderPinPickerModal() {
+      const pinnedCount = state.items.filter(x => !x.trashed && x.isFolder && x.pinned).length;
+      const unpinned = state.items.filter(x => !x.trashed && x.isFolder && !x.pinned);
+      document.getElementById('pin-picker-sub').textContent = `Select a folder to pin (${pinnedCount} / ${MAX_PINNED_FOLDERS} used)`;
+      const listEl = document.getElementById('pin-picker-list');
+      if (!unpinned.length) {
+        listEl.innerHTML = `<p class="text-xs text-dim text-center py-6">All folders are already pinned!</p>`;
+      } else {
+        listEl.innerHTML = unpinned.map(f => `
+          <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl glass-card">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-8 h-8 rounded-lg ${f.accent || 'bg-blue-500/20 text-blue-400'} flex items-center justify-center shrink-0"><i data-lucide="${f.icon || 'folder'}" class="w-4 h-4"></i></div>
+              <span class="text-xs font-semibold text-main truncate">${f.name}</span>
+            </div>
+            <button onclick="togglePin('${f.id}')" class="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold shrink-0">Pin</button>
+          </div>
+        `).join('');
+      }
+      lucide.createIcons();
+    }
+
+    function deleteItem(id) {
+      const i = state.items.find(x => x.id === id); if (!i) return;
+      if (i.trashed) { state.items = state.items.filter(x => x.id !== id && x.parentId !== id); showToast(`Deleted "${i.name}" permanently`, 'danger'); }
+      else { i.trashed = true; showToast(`Moved "${i.name}" to Trash`, 'danger', () => restoreItem(id)); }
+      renderAll();
+    }
+    function restoreItem(id) { const i = state.items.find(x => x.id === id); if (i) { i.trashed = false; showToast(`Restored "${i.name}"`, 'success'); renderAll(); } }
+    function emptyTrash() { state.items = state.items.filter(i => !i.trashed); showToast('Trash emptied permanently', 'danger'); renderAll(); }
+
+    function openItemContextMenu(e, id, source) {
+      if (rDrag.triggered) { e.preventDefault(); return; }
+      e.preventDefault(); e.stopPropagation();
+      const item = state.items.find(i => i.id === id); if (!item) return;
+      const menu = document.getElementById('context-menu');
+      menu.innerHTML = item.trashed ? `
+        <button onclick="restoreItem('${id}'); closeMenus();" class="w-full flex items-center gap-2 px-3 py-2 text-emerald-400 hover:bg-white/10"><i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i> Restore</button>
+        <button onclick="deleteItem('${id}'); closeMenus();" class="w-full flex items-center gap-2 px-3 py-2 text-rose-400 hover:bg-white/10"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Delete Forever</button>
+      ` : `
+        <button onclick="${item.isFolder?(source==='thispc'?`pcOpenFolder('${id}')`:`openFolder('${id}')`):item.imgUrl?`openPhotoViewer('${id}')`:`openQuickLook('${id}')`}; closeMenus();" class="w-full flex items-center gap-2 px-3 py-2 text-main hover:bg-white/10"><i data-lucide="${item.isFolder?'folder-open':'eye'}" class="w-3.5 h-3.5 text-blue-400"></i> ${item.isFolder?'Open':item.imgUrl?'Open Photo':'Quick Look'}</button>
+        <button onclick="togglePin('${id}'); closeMenus();" class="w-full flex items-center gap-2 px-3 py-2 text-main hover:bg-white/10"><i data-lucide="pin" class="w-3.5 h-3.5 text-blue-400"></i> ${item.pinned?'Unpin':'Pin'}</button>
+        <button onclick="openRenameModal('${id}'); closeMenus();" class="w-full flex items-center gap-2 px-3 py-2 text-main hover:bg-white/10"><i data-lucide="pencil" class="w-3.5 h-3.5 text-sub"></i> Rename</button>
+        <div class="my-1 border-t border-glass"></div>
+        <button onclick="deleteItem('${id}'); closeMenus();" class="w-full flex items-center gap-2 px-3 py-2 text-rose-400 hover:bg-rose-500/10"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Delete</button>
+      `;
+      showMenuAt(menu, e.clientX, e.clientY);
+    }
+
+    function openCanvasContextMenu(e, target) {
+      if (rDrag.triggered || e.target.closest('[oncontextmenu*="openItemContextMenu"]')) { e.preventDefault(); return; }
+      e.preventDefault();
+      const menu = document.getElementById('context-menu');
+      menu.innerHTML = `
+        <button onclick="openNewFolderModal('${target}'); closeMenus();" class="w-full flex items-center gap-2 px-3 py-2 text-main hover:bg-white/10"><i data-lucide="folder-plus" class="w-3.5 h-3.5 text-blue-400"></i> New Folder</button>
+        <button onclick="simulateDownload(); closeMenus();" class="w-full flex items-center gap-2 px-3 py-2 text-main hover:bg-white/10"><i data-lucide="upload" class="w-3.5 h-3.5 text-emerald-400"></i> Simulate Download</button>
+        <button onclick="renderAll(); closeMenus();" class="w-full flex items-center gap-2 px-3 py-2 text-main hover:bg-white/10"><i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-sub"></i> Refresh</button>
+      `;
+      showMenuAt(menu, e.clientX, e.clientY);
+    }
+
+    function showMenuAt(m, x, y) { m.classList.remove('hidden'); lucide.createIcons({ nodes: [m] }); m.style.left = `${Math.min(x, window.innerWidth - 220)}px`; m.style.top = `${Math.min(y, window.innerHeight - 180)}px`; }
+    function closeMenus() { document.getElementById('context-menu').classList.add('hidden'); }
+
+    function handleFilesIncoming(fileList, explicitDest = null) {
+      Array.from(fileList).forEach(f => {
+        const ext = (f.name.split('.').pop() || 'FILE').toUpperCase();
+        const isImg = f.type?.startsWith('image/') || ['PNG', 'JPG', 'JPEG', 'WEBP', 'GIF'].includes(ext);
+        const destId = explicitDest || (isImg ? 'f-photos' : 'f-inbox');
+        const dest = state.items.find(i => i.id === destId);
+        const item = {
+          id: 'file-' + Date.now() + Math.random().toString(36).slice(2, 5),
+          parentId: destId, name: f.name, isFolder: false,
+          type: isImg ? 'media' : ['HTML', 'JS', 'PY'].includes(ext) ? 'code' : 'pdf',
+          ext, size: f.size || 1500000, modified: Date.now(), modifiedLabel: 'Just now',
+          pinned: false, starred: false, trashed: false,
+          imgUrl: isImg && f instanceof File ? URL.createObjectURL(f) : f.imgUrl || null,
+          content: f.content || `Uploaded ${f.name}`
+        };
+        state.items.unshift(item);
+        state.ramCachePenalty += 1.2;
+        showToast(`Added "${item.name}" → ${dest ? dest.name : 'Inbox'}`, 'success');
+      });
+      renderAll();
+    }
+
+    function simulateDownload() {
+      const p = GENERATED_PHOTOS[state.simIdx % GENERATED_PHOTOS.length];
+      state.simIdx++;
+      handleFilesIncoming([{ name: `New_${p.name}`, size: p.size, imgUrl: p.imgUrl }], 'f-photos');
+    }
+
+    function updateRamMetrics() {
+      let mb = performance.memory ? performance.memory.usedJSHeapSize / 1048576 : (state.lowRamMode ? 24 : 36 + state.glassBlur * 0.16) + state.items.length * 0.25 + state.ramCachePenalty + (Math.random() - 0.5) * 1.1;
+      const val = Number(Math.max(20, mb).toFixed(1));
+      state.ramHistory.push(val); if (state.ramHistory.length > 20) state.ramHistory.shift();
+      document.getElementById('sidebar-ram-mb').textContent = `${val} MB`;
+      const pcR = document.getElementById('thispc-ram-readout'); if (pcR) pcR.textContent = `${val} MB`;
+      const sR = document.getElementById('settings-ram-total'); if (sR) sR.textContent = `${val} MB`;
+      const min = Math.min(...state.ramHistory) - 2, max = Math.max(...state.ramHistory) + 2, rng = Math.max(1, max - min);
+      const pts = (w, h) => state.ramHistory.map((v, i) => `${((i/(state.ramHistory.length-1))*w).toFixed(1)},${(h-((v-min)/rng)*(h-6)).toFixed(1)}`).join(' ');
+      document.getElementById('sidebar-ram-line')?.setAttribute('points', pts(120, 20));
+      document.getElementById('settings-ram-line')?.setAttribute('points', pts(320, 60));
+    }
+    function optimizeRam() { state.ramCachePenalty = 0; state.ramHistory.push(Math.max(22, (state.ramHistory[state.ramHistory.length - 1] || 40) - 6.5)); updateRamMetrics(); showToast('RAM optimized & cache cleared!', 'success'); }
+
+    // Navigation & Misc
+    function navigateToNav(id) { state.activeNav = id; state.currentFolderId = null; state.selectedIds.clear(); toggleMobileSidebar(false); renderAll(); }
+    function openFolder(id, push = true) { state.currentFolderId = id; state.selectedIds.clear(); if (push) { state.history = state.history.slice(0, state.historyIdx + 1); state.history.push(id); state.historyIdx = state.history.length - 1; } renderAll(); }
+    function navBack() { if (state.historyIdx > 0) { state.historyIdx--; openFolder(state.history[state.historyIdx], false); } }
+    function navForward() { if (state.historyIdx < state.history.length - 1) { state.historyIdx++; openFolder(state.history[state.historyIdx], false); } }
+    function handleSearch(v) { state.searchQuery = v; renderAll(); }
+    function handleSortChange(v) { state.sortBy = v; renderAll(); }
+    function setViewMode(m) { state.viewMode = m; renderAll(); }
+    function toggleSelect(id) { state.selectedIds.has(id) ? state.selectedIds.delete(id) : state.selectedIds.add(id); renderFiles(); renderBulkBar(); lucide.createIcons(); }
+    function clearSelection() { state.selectedIds.clear(); renderFiles(); renderBulkBar(); }
+    function renderBulkBar() { document.getElementById('bulk-bar').classList.toggle('hidden', state.selectedIds.size === 0); document.getElementById('bulk-count').textContent = state.selectedIds.size; document.getElementById('bulk-restore-btn').classList.toggle('hidden', state.activeNav !== 'trash'); }
+    function bulkPin() {
+      let limitHit = false;
+      state.selectedIds.forEach(id => {
+        const i = state.items.find(x => x.id === id);
+        if (!i || i.pinned) return;
+        if (i.isFolder) {
+          const count = state.items.filter(x => !x.trashed && x.isFolder && x.pinned).length;
+          if (count >= MAX_PINNED_FOLDERS) { limitHit = true; return; }
+        }
+        i.pinned = true;
+      });
+      clearSelection(); renderAll();
+      showToast(limitHit ? 'Pinned items (Quick Access 8-folder limit reached)' : 'Pinned selected items', limitHit ? 'danger' : 'success');
+    }
+    function bulkRestore() { state.selectedIds.forEach(id => restoreItem(id)); clearSelection(); }
+    function bulkDelete() { Array.from(state.selectedIds).forEach(id => deleteItem(id)); clearSelection(); }
+    function openRenameModal(id) { const i = state.items.find(x => x.id === id); if (!i) return; state.renamingId = id; document.getElementById('rename-input').value = i.name; document.getElementById('rename-modal').classList.remove('hidden'); }
+    function confirmRename() { const v = document.getElementById('rename-input').value.trim(); const i = state.items.find(x => x.id === state.renamingId); if (i && v) { i.name = v; renderAll(); } closeModal('rename-modal'); }
+    function openQuickLook(id) { const i = state.items.find(x => x.id === id); if (!i || i.isFolder) return; if (i.imgUrl) { openPhotoViewer(id); return; } document.getElementById('ql-title').textContent = i.name; document.getElementById('ql-badge').textContent = i.ext || 'FILE'; document.getElementById('ql-body').innerHTML = `<pre class="p-4 rounded-2xl bg-black/25 border border-glass font-mono-code text-xs sm:text-sm text-main whitespace-pre-wrap leading-7">${i.content || 'No preview available.'}</pre>`; document.getElementById('quicklook-modal').classList.remove('hidden'); }
+    function toggleInspector(f) { state.inspectorOpen = typeof f === 'boolean' ? f : !state.inspectorOpen; renderInspector(); lucide.createIcons(); }
+    function toggleMobileSidebar(o) { if (window.innerWidth < 1024) toggleSidebar(o); }
+    function toggleScratchpad(o) { document.getElementById('scratchpad-drawer').classList.toggle('hidden', !o); if (o) document.getElementById('scratchpad-textarea').value = state.scratchpad; }
+    function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
+
+    function showToast(msg, type = 'info', undoFn = null) {
+      const box = document.getElementById('toast-container');
+      const el = document.createElement('div');
+      el.className = 'animate-toast pointer-events-auto glass-modal px-3.5 py-2.5 rounded-xl text-xs font-semibold text-main flex items-center gap-2.5';
+      el.innerHTML = `<span>${msg}</span>${undoFn ? `<button class="text-blue-400 hover:underline font-bold">Undo</button>` : ''}`;
+      if (undoFn) el.querySelector('button').onclick = () => { undoFn(); el.remove(); };
+      box.appendChild(el);
+      setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity 0.2s'; setTimeout(() => el.remove(), 220); }, 3200);
+    }
+
+    // Global Keyboard Shortcuts & Drag-Drop
+    document.addEventListener('click', closeMenus);
+    document.addEventListener('keydown', (e) => {
+      const inInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName);
+      if (e.altKey && e.key === 'F4') { e.preventDefault(); openExitModal(); }
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') { e.preventDefault(); toggleSidebar(); }
+      else if (state.pvOpenId) {
+        if (e.key === 'ArrowRight') pvNavigate(1);
+        else if (e.key === 'ArrowLeft') pvNavigate(-1);
+        else if (e.key === 'Escape') closePhotoViewer();
+        else if (e.key === 'Delete') pvDelete();
+      } else if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') || (e.key === '/' && !inInput)) {
+        e.preventDefault(); document.getElementById('search-input')?.focus();
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault(); openNewFolderModal(state.pcOpen && !state.pcMinimized ? 'thispc' : 'main');
+      } else if (e.code === 'Space' && !inInput && state.inspectedId) {
+        e.preventDefault(); openQuickLook(state.inspectedId);
+      } else if (e.key === 'Delete' && !inInput && state.inspectedId) {
+        e.preventDefault(); deleteItem(state.inspectedId);
+      } else if (e.key === 'Escape') {
+        closeMenus();
+        ['settings-modal', 'pomodoro-modal', 'exit-modal', 'quicklook-modal', 'new-folder-modal', 'rename-modal', 'pin-picker-modal', 'scratchpad-drawer'].forEach(closeModal);
+      }
+    });
+
+    let dragC = 0;
+    window.addEventListener('dragenter', (e) => { e.preventDefault(); dragC++; document.getElementById('drag-overlay').classList.replace('hidden', 'flex'); });
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('dragleave', (e) => { e.preventDefault(); dragC--; if (dragC <= 0) { dragC = 0; document.getElementById('drag-overlay').classList.replace('flex', 'hidden'); } });
+    window.addEventListener('drop', (e) => { e.preventDefault(); dragC = 0; document.getElementById('drag-overlay').classList.replace('flex', 'hidden'); if (e.dataTransfer?.files?.length) handleFilesIncoming(e.dataTransfer.files); });
+
+    window.addEventListener('DOMContentLoaded', () => {
+      loadState();
+      applyAppearance();
+      applySidebarLayout();
+      updatePomoUI();
+      renderAll();
+      updateRamMetrics();
+      setInterval(updateRamMetrics, 2000);
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="UraniumDocs.Controls.FullScreenTimerOverlay"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    PointerEntered="OnOverlayPointerEntered"
+    PointerExited="OnOverlayPointerExited">
+
+    <Border
+        x:Name="CardRoot"
+        MinWidth="244"
+        CornerRadius="16"
+        BorderThickness="1.5"
+        Background="{x:Bind Theme.PopoverBackground, Mode=OneWay}"
+        BorderBrush="{x:Bind Theme.PopoverBorderBrush, Mode=OneWay}">
+        <Border.Shadow>
+            <ThemeShadow />
+        </Border.Shadow>
+
+        <StackPanel>
+            <!-- Top Drag Handle & Action Icons -->
+            <Grid
+                Padding="12,8"
+                BorderThickness="0,0,0,1"
+                BorderBrush="{x:Bind Theme.BorderBrush, Mode=OneWay}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Border
+                    x:Name="DragHandle"
+                    Grid.Column="0"
+                    Background="Transparent"
+                    PointerPressed="OnDragHandlePointerPressed"
+                    PointerMoved="OnDragHandlePointerMoved"
+                    PointerReleased="OnDragHandlePointerReleased"
+                    PointerCanceled="OnDragHandlePointerCanceled"
+                    ToolTipService.ToolTip="Drag to move timer anywhere on screen">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <TextBlock Text="⋮⋮" FontFamily="Consolas" FontSize="12" Opacity="0.6" Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                        <TextBlock x:Name="ModePillText" Text="🍅 FOCUS" FontFamily="Consolas" FontSize="11" FontWeight="Bold" Foreground="{x:Bind Theme.AccentBrush, Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
+                    <Button x:Name="SnapMenuBtn" Content="⊞" Width="26" Height="26" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" FontSize="12" ToolTipService.ToolTip="Snap Timer Position">
+                        <Button.Flyout>
+                            <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                <MenuFlyoutItem Text="↖ Top-Left" Tag="top-left" Click="OnSnapPositionClick" />
+                                <MenuFlyoutItem Text="↑ Top-Center" Tag="top-center" Click="OnSnapPositionClick" />
+                                <MenuFlyoutItem Text="↗ Top-Right" Tag="top-right" Click="OnSnapPositionClick" />
+                                <MenuFlyoutItem Text="↙ Bottom-Left" Tag="bottom-left" Click="OnSnapPositionClick" />
+                                <MenuFlyoutItem Text="↘ Bottom-Right" Tag="bottom-right" Click="OnSnapPositionClick" />
+                            </MenuFlyout>
+                        </Button.Flyout>
+                    </Button>
+                    <Button x:Name="GhostToggleBtn" Content="👁" Width="26" Height="26" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" FontSize="11" Click="OnGhostToggleClick" ToolTipService.ToolTip="Toggle Auto-Fade (Ghost Mode)" />
+                    <Button x:Name="CompactToggleBtn" Content="—" Width="26" Height="26" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" FontSize="12" FontWeight="Bold" Click="OnCompactToggleClick" ToolTipService.ToolTip="Toggle Compact Pill / Full Card" />
+                    <Button x:Name="CloseBtn" Content="✕" Width="26" Height="26" Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0" FontSize="11" FontWeight="Bold" Click="OnCloseClick" ToolTipService.ToolTip="Hide Floating Timer (Press T to restore)" />
+                </StackPanel>
+            </Grid>
+
+            <!-- Compact Pill Body -->
+            <Grid x:Name="CompactBody" Visibility="Collapsed" Padding="12,8" ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="CompactClockText" Grid.Column="0" Text="🍅 25:00" FontFamily="Consolas" FontSize="16" FontWeight="Bold" VerticalAlignment="Center" Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                <Button
+                    x:Name="CompactPlayBtn"
+                    Grid.Column="1"
+                    Content="▶"
+                    Padding="10,4"
+                    CornerRadius="8"
+                    FontSize="11"
+                    FontWeight="Bold"
+                    Background="{x:Bind Theme.AccentBrush, Mode=OneWay}"
+                    Foreground="{x:Bind Theme.AccentTextOnBrush, Mode=OneWay}"
+                    Click="OnPlayPauseClick" />
+            </Grid>
+
+            <!-- Full Card Body -->
+            <StackPanel x:Name="FullBody" Padding="12" Spacing="10">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                        <TextBlock x:Name="FullClockText" Text="25:00" FontFamily="Consolas" FontSize="24" FontWeight="Bold" Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                        <TextBlock x:Name="FullPhaseText" Text="FOCUS SESSION" FontFamily="Consolas" FontSize="10" Opacity="0.75" Foreground="{x:Bind Theme.SecondaryText, Mode=OneWay}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Button
+                            x:Name="FullPlayBtn"
+                            Content="▶"
+                            Padding="12,6"
+                            CornerRadius="10"
+                            FontSize="12"
+                            FontWeight="Bold"
+                            Background="{x:Bind Theme.AccentBrush, Mode=OneWay}"
+                            Foreground="{x:Bind Theme.AccentTextOnBrush, Mode=OneWay}"
+                            Click="OnPlayPauseClick" />
+                        <Button
+                            Content="↺"
+                            Padding="9,6"
+                            CornerRadius="10"
+                            FontSize="12"
+                            Background="{x:Bind Theme.CardBackground, Mode=OneWay}"
+                            BorderBrush="{x:Bind Theme.BorderBrush, Mode=OneWay}"
+                            BorderThickness="1"
+                            Click="OnResetClick"
+                            ToolTipService.ToolTip="Reset Timer" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- Mock Test Question Pace Row -->
+                <StackPanel
+                    x:Name="MockTestRow"
+                    Visibility="Collapsed"
+                    Padding="0,8,0,0"
+                    Spacing="6"
+                    BorderThickness="0,1,0,0"
+                    BorderBrush="{x:Bind Theme.BorderBrush, Mode=OneWay}">
+                    <Grid>
+                        <TextBlock x:Name="TestQuestionText" Text="Q: 0/30" FontFamily="Consolas" FontSize="11" FontWeight="SemiBold" Foreground="{x:Bind Theme.AccentBrush, Mode=OneWay}" />
+                        <TextBlock x:Name="TestPaceText" Text="Pace: -- s/Q" HorizontalAlignment="Right" FontFamily="Consolas" FontSize="11" Foreground="{x:Bind Theme.SecondaryText, Mode=OneWay}" />
+                    </Grid>
+                    <Grid ColumnSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Button
+                            Grid.Column="0"
+                            Content="+1 Q"
+                            HorizontalAlignment="Stretch"
+                            Padding="8,5"
+                            CornerRadius="8"
+                            FontSize="11"
+                            FontWeight="Bold"
+                            Background="{x:Bind Theme.AccentBrush, Mode=OneWay}"
+                            Foreground="{x:Bind Theme.AccentTextOnBrush, Mode=OneWay}"
+                            Click="OnSolveQuestionClick" />
+                        <Button
+                            Grid.Column="1"
+                            Content="🚩 Flag"
+                            Padding="9,5"
+                            CornerRadius="8"
+                            FontSize="11"
+                            Foreground="#FBBF24"
+                            Background="{x:Bind Theme.CardBackground, Mode=OneWay}"
+                            BorderBrush="{x:Bind Theme.BorderBrush, Mode=OneWay}"
+                            BorderThickness="1"
+                            Click="OnFlagQuestionClick" />
+                    </Grid>
+                </StackPanel>
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</UserControl>

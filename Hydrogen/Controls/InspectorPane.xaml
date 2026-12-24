@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Hydrogen.Controls.InspectorPane"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Visibility="Collapsed"
+    Width="300">
+
+    <Border
+        Background="{x:Bind Theme.SidebarBackground, Mode=OneWay}"
+        BorderBrush="{x:Bind Theme.BorderBrush, Mode=OneWay}"
+        BorderThickness="1"
+        CornerRadius="{x:Bind Theme.ShellCornerRadius, Mode=OneWay}"
+        Padding="14,12">
+        <Grid>
+            <!-- Specular Sheen Overlays -->
+            <Border Background="{x:Bind Theme.GlassSheenBrush, Mode=OneWay}" CornerRadius="{x:Bind Theme.ShellCornerRadius, Mode=OneWay}" IsHitTestVisible="False" />
+            <Border Height="1" VerticalAlignment="Top" Background="{x:Bind Theme.SpecularRimBrush, Mode=OneWay}" CornerRadius="{x:Bind Theme.ShellTopCornerRadius, Mode=OneWay}" IsHitTestVisible="False" Opacity="0.55" />
+
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel Spacing="14" Padding="0,0,4,8">
+                    <!-- Header -->
+                    <Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE946;" FontSize="14" Foreground="{x:Bind Theme.AccentBrush, Mode=OneWay}" />
+                            <TextBlock
+                                Text="Inspector"
+                                FontSize="14"
+                                FontWeight="SemiBold"
+                                Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}"
+                                VerticalAlignment="Center" />
+                        </StackPanel>
+                        <Button
+                            HorizontalAlignment="Right"
+                            Style="{StaticResource CompactIconButtonStyle}"
+                            Click="OnCloseClick"
+                            ToolTipService.ToolTip="Hide Inspector (Alt+P)">
+                            <FontIcon Glyph="&#xE711;" FontSize="12" Foreground="{x:Bind Theme.MutedText, Mode=OneWay}" />
+                        </Button>
+                    </Grid>
+
+                    <!-- Preview Card (Liquid Glass Tile) -->
+                    <Border
+                        Height="176"
+                        Background="{x:Bind Theme.CardBackground, Mode=OneWay}"
+                        BorderBrush="{x:Bind Theme.BorderBrush, Mode=OneWay}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Padding="8">
+                        <Grid>
+                            <Border Background="{x:Bind Theme.CardSheenBrush, Mode=OneWay}" CornerRadius="11" IsHitTestVisible="False" />
+                            <Border Height="1" VerticalAlignment="Top" Background="{x:Bind Theme.SpecularRimBrush, Mode=OneWay}" CornerRadius="11,11,0,0" IsHitTestVisible="False" Opacity="0.45" />
+
+                            <FontIcon
+                                x:Name="PreviewFallbackIcon"
+                                Glyph="&#xE8A5;"
+                                FontSize="46"
+                                Foreground="{x:Bind Theme.AccentBrush, Mode=OneWay}"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center" />
+                            <Image
+                                x:Name="PreviewThumbImage"
+                                Visibility="Collapsed"
+                                Stretch="Uniform"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+
+                    <!-- Metadata -->
+                    <StackPanel Spacing="4">
+                        <TextBlock
+                            x:Name="ItemNameText"
+                            Text="Select a file or folder"
+                            FontSize="13.5"
+                            FontWeight="SemiBold"
+                            TextWrapping="Wrap"
+                            Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                        <TextBlock
+                            x:Name="ItemMetaText"
+                            Text="Press Alt+P anytime to toggle Inspector"
+                            FontSize="11.5"
+                            TextWrapping="Wrap"
+                            Foreground="{x:Bind Theme.MutedText, Mode=OneWay}" />
+                        <TextBlock
+                            x:Name="ItemPathText"
+                            Text=""
+                            FontSize="10.5"
+                            TextWrapping="Wrap"
+                            Foreground="{x:Bind Theme.MutedText, Mode=OneWay}" />
+                    </StackPanel>
+
+                    <!-- Color Tags -->
+                    <StackPanel x:Name="TagsSection" Spacing="8" Visibility="Collapsed">
+                        <TextBlock
+                            Text="Color Tags"
+                            FontSize="12"
+                            FontWeight="SemiBold"
+                            Foreground="{x:Bind Theme.MutedText, Mode=OneWay}" />
+                        <Grid ColumnSpacing="6" RowSpacing="6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <Button x:Name="TagImportantBtn" Grid.Row="0" Grid.Column="0" Tag="Important|#EF4444" Click="OnTagToggleClick" HorizontalAlignment="Stretch" CornerRadius="8" Padding="8,6" Background="{x:Bind Theme.CardBackground, Mode=OneWay}" BorderBrush="{x:Bind Theme.BorderBrush, Mode=OneWay}" BorderThickness="1">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <Ellipse Width="9" Height="9" Fill="#EF4444" />
+                                    <TextBlock Text="Important" FontSize="11.5" FontWeight="Medium" Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="TagPendingBtn" Grid.Row="0" Grid.Column="1" Tag="Pending|#F59E0B" Click="OnTagToggleClick" HorizontalAlignment="Stretch" CornerRadius="8" Padding="8,6" Background="{x:Bind Theme.CardBackground, Mode=OneWay}" BorderBrush="{x:Bind Theme.BorderBrush, Mode=OneWay}" BorderThickness="1">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <Ellipse Width="9" Height="9" Fill="#F59E0B" />
+                                    <TextBlock Text="Pending" FontSize="11.5" FontWeight="Medium" Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="TagRevisedBtn" Grid.Row="1" Grid.Column="0" Tag="Revised|#10B981" Click="OnTagToggleClick" HorizontalAlignment="Stretch" CornerRadius="8" Padding="8,6" Background="{x:Bind Theme.CardBackground, Mode=OneWay}" BorderBrush="{x:Bind Theme.BorderBrush, Mode=OneWay}" BorderThickness="1">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <Ellipse Width="9" Height="9" Fill="#10B981" />
+                                    <TextBlock Text="Revised" FontSize="11.5" FontWeight="Medium" Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="TagFormulaBtn" Grid.Row="1" Grid.Column="1" Tag="Formula Sheet|#6366F1" Click="OnTagToggleClick" HorizontalAlignment="Stretch" CornerRadius="8" Padding="8,6" Background="{x:Bind Theme.CardBackground, Mode=OneWay}" BorderBrush="{x:Bind Theme.BorderBrush, Mode=OneWay}" BorderThickness="1">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <Ellipse Width="9" Height="9" Fill="#6366F1" />
+                                    <TextBlock Text="Formula" FontSize="11.5" FontWeight="Medium" Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </StackPanel>
+
+                    <!-- Quick File Note -->
+                    <StackPanel x:Name="NotesSection" Spacing="6" Visibility="Collapsed">
+                        <Grid>
+                            <TextBlock
+                                Text="Quick Note"
+                                FontSize="12"
+                                FontWeight="SemiBold"
+                                Foreground="{x:Bind Theme.MutedText, Mode=OneWay}" />
+                            <TextBlock
+                                x:Name="NoteSavedBadge"
+                                Text="Saved"
+                                FontSize="10.5"
+                                HorizontalAlignment="Right"
+                                Visibility="Collapsed"
+                                Foreground="{x:Bind Theme.AccentBrush, Mode=OneWay}" />
+                        </Grid>
+                        <TextBox
+                            x:Name="NoteEditor"
+                            AcceptsReturn="True"
+                            TextWrapping="Wrap"
+                            MinHeight="110"
+                            MaxHeight="220"
+                            CornerRadius="8"
+                            PlaceholderText="Add study note, chapter reference, or reminder..."
+                            TextChanged="OnNoteTextChanged"
+                            LostFocus="OnNoteLostFocus" />
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Border>
+</UserControl>

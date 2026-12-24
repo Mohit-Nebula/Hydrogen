@@ -1,0 +1,301 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Hydrogen.Controls.QuickLookModal"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Visibility="Collapsed">
+
+    <Grid x:Name="BackdropScrim" Background="{x:Bind Theme.ModalScrimBrush, Mode=OneWay}" Tapped="OnScrimTapped">
+        <Border
+            x:Name="ModalCard"
+            MaxWidth="1040"
+            MaxHeight="740"
+            Margin="36"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Background="{x:Bind Theme.SettingsPanelBackground, Mode=OneWay}"
+            BorderBrush="{x:Bind Theme.AccentBrush, Mode=OneWay}"
+            BorderThickness="1"
+            CornerRadius="16"
+            Tapped="OnModalCardTapped">
+            <Grid>
+                <!-- Specular Sheen Overlays -->
+                <Border Background="{x:Bind Theme.GlassSheenBrush, Mode=OneWay}" CornerRadius="15" IsHitTestVisible="False" />
+                <Border Height="1" VerticalAlignment="Top" Background="{x:Bind Theme.SpecularRimBrush, Mode=OneWay}" CornerRadius="15,15,0,0" IsHitTestVisible="False" Opacity="0.6" />
+
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Header (Floating Glass Header) -->
+                    <Border
+                        Grid.Row="0"
+                        Background="{x:Bind Theme.ToolbarBackground, Mode=OneWay}"
+                        BorderBrush="{x:Bind Theme.BorderBrush, Mode=OneWay}"
+                        BorderThickness="0,0,0,1"
+                        CornerRadius="16,16,0,0"
+                        Padding="16,10">
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                <FontIcon x:Name="HeaderGlyph" Glyph="&#xE91B;" FontSize="16" Foreground="{x:Bind Theme.AccentBrush, Mode=OneWay}" />
+                                <TextBlock
+                                    x:Name="TitleText"
+                                    Text="Quick Look"
+                                    FontSize="14"
+                                    FontWeight="SemiBold"
+                                    Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}"
+                                    TextTrimming="CharacterEllipsis" />
+                                <Border
+                                    Background="{x:Bind Theme.BadgeBackground, Mode=OneWay}"
+                                    CornerRadius="999"
+                                    Padding="8,2"
+                                    VerticalAlignment="Center">
+                                    <TextBlock
+                                        x:Name="MetaBadgeText"
+                                        Text="IMAGE"
+                                        FontSize="10"
+                                        FontWeight="SemiBold"
+                                        Foreground="{x:Bind Theme.BadgeText, Mode=OneWay}" />
+                                </Border>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <Button
+                                    Content="Open External"
+                                    Click="OnOpenExternalClick"
+                                    Background="{x:Bind Theme.CardBackground, Mode=OneWay}"
+                                    BorderBrush="{x:Bind Theme.BorderBrush, Mode=OneWay}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="10,5"
+                                    FontSize="11.5"
+                                    FontWeight="SemiBold" />
+                                <Button
+                                    Style="{StaticResource CompactIconButtonStyle}"
+                                    Click="OnRenameClick"
+                                    ToolTipService.ToolTip="Rename (F2)">
+                                    <FontIcon Glyph="&#xE8AC;" FontSize="13" Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                                </Button>
+                                <Button
+                                    Style="{StaticResource CompactIconButtonStyle}"
+                                    Click="OnDeleteClick"
+                                    ToolTipService.ToolTip="Delete to Recycle Bin (Del)">
+                                    <FontIcon Glyph="&#xE74D;" FontSize="13" Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                                </Button>
+                                <Button
+                                    Style="{StaticResource CompactIconButtonStyle}"
+                                    Click="OnCloseClick"
+                                    ToolTipService.ToolTip="Close (Esc / Space)">
+                                    <FontIcon Glyph="&#xE711;" FontSize="13" Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- Body Content Area -->
+                    <Grid Grid.Row="1" MinWidth="580" MinHeight="400" Padding="14">
+                        <!-- Image Viewer -->
+                        <Grid x:Name="ImageModePanel" Visibility="Collapsed">
+                            <ScrollViewer
+                                x:Name="ImageScrollViewer"
+                                ZoomMode="Enabled"
+                                MinZoomFactor="0.2"
+                                MaxZoomFactor="6.0"
+                                HorizontalScrollBarVisibility="Auto"
+                                VerticalScrollBarVisibility="Auto"
+                                HorizontalScrollMode="Auto"
+                                VerticalScrollMode="Auto">
+                                <Image
+                                    x:Name="PreviewImage"
+                                    Stretch="Uniform"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center" />
+                            </ScrollViewer>
+
+                            <!-- Prev / Next floating arrows -->
+                            <Button
+                                x:Name="PrevImageButton"
+                                Click="OnPrevImageClick"
+                                HorizontalAlignment="Left"
+                                VerticalAlignment="Center"
+                                Margin="10,0"
+                                CornerRadius="20"
+                                Width="38"
+                                Height="38"
+                                Padding="0"
+                                Background="{x:Bind Theme.CardBackground, Mode=OneWay}"
+                                BorderBrush="{x:Bind Theme.BorderBrush, Mode=OneWay}"
+                                BorderThickness="1"
+                                ToolTipService.ToolTip="Previous Image (Left Arrow)">
+                                <FontIcon Glyph="&#xE76B;" FontSize="14" Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                            </Button>
+                            <Button
+                                x:Name="NextImageButton"
+                                Click="OnNextImageClick"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center"
+                                Margin="10,0"
+                                CornerRadius="20"
+                                Width="38"
+                                Height="38"
+                                Padding="0"
+                                Background="{x:Bind Theme.CardBackground, Mode=OneWay}"
+                                BorderBrush="{x:Bind Theme.BorderBrush, Mode=OneWay}"
+                                BorderThickness="1"
+                                ToolTipService.ToolTip="Next Image (Right Arrow)">
+                                <FontIcon Glyph="&#xE76C;" FontSize="14" Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                            </Button>
+                        </Grid>
+
+                        <!-- PDF Preview -->
+                        <Grid x:Name="PdfModePanel" Visibility="Collapsed" RowSpacing="10">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <ScrollViewer
+                                Grid.Row="0"
+                                HorizontalScrollBarVisibility="Auto"
+                                VerticalScrollBarVisibility="Auto"
+                                ZoomMode="Enabled"
+                                MinZoomFactor="0.5"
+                                MaxZoomFactor="4.0">
+                                <Image
+                                    x:Name="PdfPageImage"
+                                    Stretch="Uniform"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center" />
+                            </ScrollViewer>
+                            <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                <Button Content="Prev Page" Click="OnPdfPrevPageClick" CornerRadius="8" Padding="10,5" FontSize="11.5" />
+                                <TextBlock
+                                    x:Name="PdfPageStatusText"
+                                    Text="Page 1 / 1"
+                                    VerticalAlignment="Center"
+                                    FontSize="12"
+                                    FontWeight="Medium"
+                                    Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                                <Button Content="Next Page" Click="OnPdfNextPageClick" CornerRadius="8" Padding="10,5" FontSize="11.5" />
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Text / Code Preview -->
+                        <Border
+                            x:Name="TextModePanel"
+                            Visibility="Collapsed"
+                            Background="{x:Bind Theme.SurfaceBackground, Mode=OneWay}"
+                            BorderBrush="{x:Bind Theme.BorderBrush, Mode=OneWay}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="14">
+                            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                                <TextBlock
+                                    x:Name="TextPreviewBlock"
+                                    FontFamily="Consolas, Cascadia Code, monospace"
+                                    FontSize="12.5"
+                                    IsTextSelectionEnabled="True"
+                                    Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                            </ScrollViewer>
+                        </Border>
+
+                        <!-- Folder / Generic Info Preview -->
+                        <StackPanel
+                            x:Name="InfoModePanel"
+                            Visibility="Collapsed"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Spacing="12"
+                            MaxWidth="480">
+                            <FontIcon
+                                x:Name="InfoLargeGlyph"
+                                Glyph="&#xE8B7;"
+                                FontSize="58"
+                                Foreground="{x:Bind Theme.AccentBrush, Mode=OneWay}" />
+                            <TextBlock
+                                x:Name="InfoTitleText"
+                                FontSize="16"
+                                FontWeight="SemiBold"
+                                TextAlignment="Center"
+                                TextWrapping="Wrap"
+                                Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                            <TextBlock
+                                x:Name="InfoSummaryText"
+                                FontSize="13"
+                                TextAlignment="Center"
+                                TextWrapping="Wrap"
+                                Foreground="{x:Bind Theme.MutedText, Mode=OneWay}" />
+                        </StackPanel>
+
+                        <ProgressRing
+                            x:Name="LoadingRing"
+                            IsActive="False"
+                            Visibility="Collapsed"
+                            Width="38"
+                            Height="38"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center" />
+                    </Grid>
+
+                    <!-- Footer Controls (Image Toolbar + Status) -->
+                    <Border
+                        Grid.Row="2"
+                        Background="{x:Bind Theme.ToolbarBackground, Mode=OneWay}"
+                        BorderBrush="{x:Bind Theme.BorderBrush, Mode=OneWay}"
+                        BorderThickness="0,1,0,0"
+                        CornerRadius="0,0,16,16"
+                        Padding="16,8">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel
+                                x:Name="ImageControlsBar"
+                                Grid.Column="0"
+                                Orientation="Horizontal"
+                                Spacing="4"
+                                Visibility="Collapsed">
+                                <Button Style="{StaticResource CompactIconButtonStyle}" Click="OnZoomOutClick" ToolTipService.ToolTip="Zoom Out (-)">
+                                    <FontIcon Glyph="&#xE71F;" FontSize="13" Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                                </Button>
+                                <Button Style="{StaticResource CompactIconButtonStyle}" Click="OnZoomResetClick" ToolTipService.ToolTip="Reset Zoom">
+                                    <TextBlock x:Name="ImageZoomLabel" Text="100%" FontSize="11" FontWeight="SemiBold" Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                                </Button>
+                                <Button Style="{StaticResource CompactIconButtonStyle}" Click="OnZoomInClick" ToolTipService.ToolTip="Zoom In (+)">
+                                    <FontIcon Glyph="&#xE8A3;" FontSize="13" Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                                </Button>
+                                <Button Style="{StaticResource CompactIconButtonStyle}" Click="OnRotateClick" ToolTipService.ToolTip="Rotate 90°">
+                                    <FontIcon Glyph="&#xE7AD;" FontSize="13" Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                                </Button>
+                                <Button Style="{StaticResource CompactIconButtonStyle}" Click="OnFlipClick" ToolTipService.ToolTip="Flip Horizontal">
+                                    <FontIcon Glyph="&#xE8AB;" FontSize="13" Foreground="{x:Bind Theme.PrimaryText, Mode=OneWay}" />
+                                </Button>
+                                <Button x:Name="InvertFilterButton" Content="Invert" Click="OnToggleInvertClick" CornerRadius="8" Padding="8,4" FontSize="11" />
+                                <Button x:Name="GrayFilterButton" Content="B&amp;W" Click="OnToggleGrayClick" CornerRadius="8" Padding="8,4" FontSize="11" />
+                                <Button Content="Copy" Click="OnCopyImageClick" CornerRadius="8" Padding="8,4" FontSize="11" />
+                            </StackPanel>
+
+                            <TextBlock
+                                x:Name="FooterStatusText"
+                                Grid.Column="1"
+                                Text="Esc or Space to close"
+                                FontSize="11"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center"
+                                Foreground="{x:Bind Theme.MutedText, Mode=OneWay}" />
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>
