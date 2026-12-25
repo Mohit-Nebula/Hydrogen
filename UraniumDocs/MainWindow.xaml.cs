@@ -589,11 +589,10 @@ public sealed partial class MainWindow : Window
 
     private async Task<bool> HibernateTabAsync(PdfTabSession tab)
     {
-<<<<<<< HEAD
         await _tabLifecycleGate.WaitAsync();
         try
         {
-            await HibernateTabCoreAsync(tab);
+            return await HibernateTabCoreAsync(tab);
         }
         finally
         {
@@ -601,46 +600,22 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task HibernateTabCoreAsync(PdfTabSession tab)
+    private async Task<bool> HibernateTabCoreAsync(PdfTabSession tab)
     {
-        if (tab.DocumentHandle == IntPtr.Zero) return;
-
-        PersistTabReadingState(tab);
-
-        string? oldSnapshot = tab.HibernatedSnapshotPath;
-        string? newSnapshot = null;
-=======
         if (tab.DocumentHandle == IntPtr.Zero) return false;
 
         PersistTabReadingState(tab);
 
         string? previousSnapshotPath = tab.HibernatedSnapshotPath;
         string? newSnapshotPath = null;
->>>>>>> origin/fixes
 
         if (tab.IsDirty)
         {
             try
             {
                 Directory.CreateDirectory(TempEditsDirectory);
-<<<<<<< HEAD
-                // Write to a fresh unique path so PDFium never conflicts with an open prior snapshot
-                newSnapshot = Path.Combine(TempEditsDirectory, $"{tab.Id:N}_{Guid.NewGuid():N}.pdf");
-                await _pdfium.SaveDocumentToFileAsync(tab.DocumentHandle, newSnapshot);
-            }
-            catch (Exception ex)
-            {
-                if (newSnapshot is not null)
-                {
-                    try { if (File.Exists(newSnapshot)) File.Delete(newSnapshot); } catch { }
-                }
-                // Abort hibernation instead of destroying unsaved edits
-                StatusText.Text = $"Could not hibernate \"{tab.Title}\" (temp snapshot failed): {ex.Message}";
-                return;
-=======
                 newSnapshotPath = Path.Combine(TempEditsDirectory, $"{tab.Id:N}-{Guid.NewGuid():N}.pdf");
                 await _pdfium.SaveDocumentToFileAsync(tab.DocumentHandle, newSnapshotPath);
-                tab.HibernatedSnapshotPath = newSnapshotPath;
             }
             catch (Exception ex)
             {
@@ -648,36 +623,26 @@ public sealed partial class MainWindow : Window
                 tab.HibernatedSnapshotPath = previousSnapshotPath;
                 StatusText.Text = $"Could not hibernate {tab.Title}: failed to save snapshot ({ex.Message})";
                 return false;
->>>>>>> origin/fixes
             }
         }
 
         var handle = tab.DocumentHandle;
         tab.DocumentHandle = IntPtr.Zero;
         tab.IsSleeping = true;
-        if (newSnapshot is not null)
+        if (newSnapshotPath is not null)
         {
-            tab.HibernatedSnapshotPath = newSnapshot;
+            tab.HibernatedSnapshotPath = newSnapshotPath;
         }
         await _pdfium.CloseDocumentAsync(handle);
 
-<<<<<<< HEAD
-        if (newSnapshot is not null &&
-            !string.IsNullOrWhiteSpace(oldSnapshot) &&
-            !string.Equals(oldSnapshot, newSnapshot, StringComparison.OrdinalIgnoreCase))
-        {
-            try { if (File.Exists(oldSnapshot)) File.Delete(oldSnapshot); } catch { }
-        }
-=======
-        // Remove the previous snapshot only after PDFium releases its handle to it.
-        if (!string.IsNullOrWhiteSpace(previousSnapshotPath) &&
+        // Delete the previous snapshot only once a new one replaced it.
+        if (newSnapshotPath is not null &&
             !string.Equals(previousSnapshotPath, newSnapshotPath, StringComparison.OrdinalIgnoreCase))
         {
             TryDeleteFile(previousSnapshotPath);
         }
 
         return true;
->>>>>>> origin/fixes
     }
 
     private async Task HibernateInactiveTabsAsync()
@@ -771,19 +736,12 @@ public sealed partial class MainWindow : Window
         {
             if (sender is Button btn && btn.Tag is Guid id)
             {
-<<<<<<< HEAD
                 var tab = Tabs.FirstOrDefault(t => t.Id == id);
                 if (tab is not null && !ReferenceEquals(tab, _primaryTab) && !(_isSplitView && ReferenceEquals(tab, _secondaryTab)))
                 {
-                    await HibernateTabAsync(tab);
+                    bool hibernated = await HibernateTabAsync(tab);
                     UpdateMemoryTelemetry(_ramGovernor.GetMemoryStats());
-=======
-                bool hibernated = await HibernateTabAsync(tab);
-                UpdateMemoryTelemetry(_ramGovernor.GetMemoryStats());
-                if (hibernated)
-                {
->>>>>>> origin/fixes
-                    StatusText.Text = $"💤 Hibernated {tab.Title}";
+                    if (hibernated) StatusText.Text = $"💤 Hibernated {tab.Title}";
                 }
             }
         }
@@ -814,12 +772,9 @@ public sealed partial class MainWindow : Window
 
     private async Task CloseTabAsync(PdfTabSession tab, bool bypassDirtyPrompt = false)
     {
-<<<<<<< HEAD
         if (!Tabs.Contains(tab)) return;
 
-=======
         bool discardedChanges = false;
->>>>>>> origin/fixes
         if (!bypassDirtyPrompt && tab.IsDirty)
         {
             if (_dialogOpen) return;
@@ -847,47 +802,28 @@ public sealed partial class MainWindow : Window
             }
         }
 
-<<<<<<< HEAD
         PdfTabSession? nextPrimaryToActivate = null;
 
         await _tabLifecycleGate.WaitAsync();
         try
         {
             if (!Tabs.Contains(tab)) return;
-=======
-        if (!discardedChanges && !tab.SkipReadingStatePersist)
-        {
-            PersistTabReadingState(tab);
-        }
-
-        var savedState = discardedChanges ? _database.GetPdfReadingState(tab.FilePath) : null;
-        _closedTabs.Push(new ClosedPdfTabEntry
-        {
-            FilePath = tab.FilePath,
-            Title = tab.Title,
-            CurrentPageIndex = savedState?.LastPageIndex ?? tab.CurrentPageIndex,
-            ScrollOffsetY = savedState?.ScrollOffsetY ?? tab.ScrollOffsetY,
-            ScrollOffsetRatio = savedState?.ScrollOffsetRatio ?? tab.ScrollOffsetRatio,
-            ZoomPercent = savedState?.ZoomPercent ?? tab.ZoomPercent,
-            ZoomMode = savedState?.ZoomMode ?? tab.ZoomMode,
-            TotalPages = savedState?.TotalPages ?? tab.TotalPages
-        });
-        UpdateReopenButtonVisibility();
->>>>>>> origin/fixes
 
             FlushPendingNotesSave();
-            PersistTabReadingState(tab);
+            if (!discardedChanges) PersistTabReadingState(tab);
 
+            // After "Don't Save", reopen from the last saved state, not the discarded one.
+            var savedState = discardedChanges ? _database.GetPdfReadingState(tab.FilePath) : null;
             _closedTabs.Push(new ClosedPdfTabEntry
             {
                 FilePath = tab.FilePath,
                 Title = tab.Title,
-                CurrentPageIndex = tab.CurrentPageIndex,
-                ScrollOffsetY = tab.ScrollOffsetY,
-                ScrollOffsetRatio = tab.ScrollOffsetRatio,
-                ZoomPercent = tab.ZoomPercent,
-                ZoomMode = tab.ZoomMode,
-                TotalPages = tab.TotalPages
+                CurrentPageIndex = savedState?.LastPageIndex ?? tab.CurrentPageIndex,
+                ScrollOffsetY = savedState?.ScrollOffsetY ?? tab.ScrollOffsetY,
+                ScrollOffsetRatio = savedState?.ScrollOffsetRatio ?? tab.ScrollOffsetRatio,
+                ZoomPercent = savedState?.ZoomPercent ?? tab.ZoomPercent,
+                ZoomMode = savedState?.ZoomMode ?? tab.ZoomMode,
+                TotalPages = savedState?.TotalPages ?? tab.TotalPages
             });
             UpdateReopenButtonVisibility();
 
@@ -1863,20 +1799,15 @@ public sealed partial class MainWindow : Window
                 }
                 else
                 {
-<<<<<<< HEAD
                     toDiscard.Add(tab);
-=======
-                    tab.PendingBookmarks.Clear();
-                    tab.IsDirty = false;
-                    tab.SkipReadingStatePersist = true;
-                    DeleteTabTempSnapshot(tab);
->>>>>>> origin/fixes
                 }
             }
 
             foreach (var tab in toDiscard)
             {
+                tab.PendingBookmarks.Clear();
                 tab.IsDirty = false;
+                tab.SkipReadingStatePersist = true;
                 DeleteTabTempSnapshot(tab);
             }
 
@@ -2303,11 +2234,7 @@ public sealed partial class MainWindow : Window
 
     private async Task<bool> SaveDocumentAsync(PdfTabSession tab)
     {
-<<<<<<< HEAD
-        string? swapPath = null;
-        bool movedToTarget = false;
-=======
-        string targetPath = tab.FilePath;
+        string targetPath = Path.GetFullPath(tab.FilePath);
         string? previousSnapshotPath = tab.HibernatedSnapshotPath;
         string swapPath = $"{targetPath}.hydrogen-{Guid.NewGuid():N}.tmp";
 
@@ -2323,7 +2250,6 @@ public sealed partial class MainWindow : Window
         bool oldHandleClosed = false;
         bool replacedOriginal = false;
 
->>>>>>> origin/fixes
         try
         {
             if (tab.DocumentHandle == IntPtr.Zero)
@@ -2337,19 +2263,6 @@ public sealed partial class MainWindow : Window
                 tab.IsSleeping = false;
             }
 
-<<<<<<< HEAD
-            string targetPath = Path.GetFullPath(tab.FilePath);
-            string targetDir = Path.GetDirectoryName(targetPath) ?? TempEditsDirectory;
-            swapPath = Path.Combine(targetDir, $".{Path.GetFileName(targetPath)}.{Guid.NewGuid():N}.tmp");
-
-            int savedPage = tab.CurrentPageIndex;
-            double savedScroll = tab.ScrollOffsetY;
-            double savedRatio = tab.ScrollOffsetRatio;
-            int savedZoom = tab.ZoomPercent;
-            PdfZoomMode savedZoomMode = tab.ZoomMode;
-
-=======
->>>>>>> origin/fixes
             StatusText.Text = $"Saving {tab.Title}...";
             await _pdfium.SaveDocumentToFileAsync(tab.DocumentHandle, swapPath);
             swapWritten = true;
@@ -2368,7 +2281,6 @@ public sealed partial class MainWindow : Window
                 try
                 {
                     File.Move(swapPath, targetPath, overwrite: true);
-                    movedToTarget = true;
                     moveErr = null;
                     break;
                 }
@@ -2384,15 +2296,8 @@ public sealed partial class MainWindow : Window
                 }
             }
 
-<<<<<<< HEAD
-            if (moveErr is not null)
-            {
-                throw new IOException($"Could not replace \"{Path.GetFileName(targetPath)}\": {moveErr.Message}", moveErr);
-            }
-=======
             if (moveErr is not null) throw moveErr;
             replacedOriginal = true;
->>>>>>> origin/fixes
 
             // Clean up any prior snapshot now that targetPath holds the saved edits.
             if (!string.IsNullOrWhiteSpace(previousSnapshotPath))
@@ -2409,34 +2314,6 @@ public sealed partial class MainWindow : Window
             _pdfium.ClearThumbnailCache();
             _pdfIndex.EnqueueFile(targetPath, force: true);
 
-<<<<<<< HEAD
-            try
-            {
-                var (reopenedHandle, pageCount, _, _) = await _pdfium.OpenDocumentAsync(targetPath);
-                tab.DocumentHandle = reopenedHandle;
-                tab.TotalPages = pageCount;
-                tab.CurrentPageIndex = Math.Clamp(savedPage, 0, Math.Max(0, pageCount - 1));
-                tab.ScrollOffsetY = savedScroll;
-                tab.ScrollOffsetRatio = savedRatio;
-                tab.ZoomPercent = savedZoom;
-                tab.ZoomMode = savedZoomMode;
-                tab.IsSleeping = false;
-
-                if (boundPrimary) await PrimaryPdfPane.LoadSessionAsync(tab, _settings.ReadingMode);
-                if (boundSecondary) await SecondaryPdfPane.LoadSessionAsync(tab, _settings.ReadingMode);
-                if (ReferenceEquals(tab, _activePane.Session))
-                {
-                    await RefreshSidebarForSessionAsync(tab);
-                    SyncToolbarFromActivePane();
-                }
-            }
-            catch (Exception reopenEx)
-            {
-                tab.IsSleeping = true;
-                StatusText.Text = $"Saved {Path.GetFileName(targetPath)}, but reopening failed: {reopenEx.Message}";
-                return true;
-            }
-=======
             await ReopenTabFromPathAsync(
                 tab,
                 targetPath,
@@ -2448,26 +2325,12 @@ public sealed partial class MainWindow : Window
                 boundPrimary,
                 boundSecondary);
             PersistTabReadingState(tab);
->>>>>>> origin/fixes
 
             StatusText.Text = $"Saved {Path.GetFileName(targetPath)} safely";
             return true;
         }
         catch (Exception ex)
         {
-<<<<<<< HEAD
-            StatusText.Text = movedToTarget
-                ? $"Saved, but post-save update failed: {ex.Message}"
-                : $"Save failed: {ex.Message}";
-            return movedToTarget;
-        }
-        finally
-        {
-            if (!movedToTarget && swapPath is not null)
-            {
-                try { if (File.Exists(swapPath)) File.Delete(swapPath); } catch { }
-            }
-=======
             if (replacedOriginal)
             {
                 // Original PDF was replaced, but a post-move step (e.g., DB commit or reopen) failed.
@@ -2544,7 +2407,6 @@ public sealed partial class MainWindow : Window
 
             StatusText.Text = $"Save failed (edits kept in temp copy — retry to save): {ex.Message}";
             return false;
->>>>>>> origin/fixes
         }
     }
 
