@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using Hydrogen.Core.Data;
 using Hydrogen.Core.Models;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
@@ -35,6 +36,9 @@ public sealed class PdfTabSession : INotifyPropertyChanged
     public string? HibernatedSnapshotPath { get; set; }
     public DateTime LastActivatedUtc { get; set; } = DateTime.UtcNow;
     public ThemeState? Theme { get; set; }
+
+    public PendingBookmarkState PendingBookmarks { get; } = new();
+    public bool SkipReadingStatePersist { get; set; }
 
     public Stack<PdfAnnotEditAction> UndoStack { get; } = new();
     public Stack<PdfAnnotEditAction> RedoStack { get; } = new();
