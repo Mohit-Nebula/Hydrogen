@@ -6,12 +6,12 @@ using Hydrogen.Core.Models;
 namespace Hydrogen.Core.Services;
 
 /// <summary>
-/// Monitors true process RAM usage, auto-evicts thumbnail cache if Private Working Set exceeds 110 MB,
+/// Monitors true process RAM usage, auto-evicts thumbnail cache if Private Working Set exceeds 300 MB,
 /// and trims managed/OS working set when minimized, idle > 15s, or manually requested.
 /// </summary>
 public sealed class RamGovernorService : IDisposable
 {
-    public const long AutoEvictThresholdBytes = 85L * 1024 * 1024;
+    public const long AutoEvictThresholdBytes = 300L * 1024 * 1024;
     public static readonly TimeSpan IdleTrimDelay = TimeSpan.FromSeconds(15);
     public static readonly TimeSpan MinAutoTrimCooldown = TimeSpan.FromSeconds(20);
 

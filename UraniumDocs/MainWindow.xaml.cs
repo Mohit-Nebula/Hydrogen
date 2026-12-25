@@ -1628,9 +1628,9 @@ public sealed partial class MainWindow : Window
         RamPillText.Text = $"{mb:0.0} MB";
         RamPopTotalText.Text = $"{mb:0.1} MB";
 
-        Color dotColor = mb < 80.0
+        Color dotColor = mb < 220.0
             ? Color.FromArgb(0xFF, 0x34, 0xD3, 0x99)
-            : mb <= 110.0
+            : mb <= 300.0
                 ? Color.FromArgb(0xFF, 0xFB, 0xBF, 0x24)
                 : Color.FromArgb(0xFF, 0xF8, 0x71, 0x71);
 

@@ -143,7 +143,7 @@ public sealed partial class MainWindow : Window
             var envOptions = new CoreWebView2EnvironmentOptions
             {
                 AdditionalBrowserArguments =
-                    "--js-flags=--max-old-space-size=96 --renderer-process-limit=1 " +
+                    "--js-flags=--max-old-space-size=300 --renderer-process-limit=1 " +
                     "--disable-background-networking --disable-default-apps --disable-extensions --disable-sync --disable-translate"
             };
             var env = await CoreWebView2Environment.CreateWithOptionsAsync(null, userDataDir, envOptions);
