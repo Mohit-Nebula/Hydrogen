@@ -19,7 +19,7 @@ namespace Hydrogen.Services;
 /// Handles JSON-RPC calls from the WebView2 frontend (hydrogen.html) and dispatches
 /// them to real Windows OS / Hydrogen.Core services (FileSystem, RAM Governor, Auto-Watch, SQLite).
 /// </summary>
-public sealed class WebHostBridge
+public sealed class WebHostBridge : IDisposable
 {
     public const int MaxPinnedFolders = 8;
 
@@ -48,6 +48,11 @@ public sealed class WebHostBridge
     private readonly AppSettings _settings;
     private readonly Action<string> _postJsonEvent;
     private readonly SystemMonitorService _systemMonitor = new();
+    private readonly EventHandler _trimHandler;
+    private readonly object _assetAllowLock = new();
+    private readonly HashSet<string> _allowedAssetPaths = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<string> _allowedAssetOrder = new();
+    private const int MaxAllowedAssetPaths = 4096;
 
     private int _simCounter;
     private readonly object _pdfCacheLock = new();
@@ -77,7 +82,80 @@ public sealed class WebHostBridge
         _autoWatch = autoWatch;
         _settings = settings;
         _postJsonEvent = postJsonEvent;
-        _ramGovernor.TrimRequested += (_, _) => InvalidateUniversalPdfCache();
+        _trimHandler = (_, _) => InvalidateUniversalPdfCache();
+        _ramGovernor.TrimRequested += _trimHandler;
+    }
+
+    public void Dispose()
+    {
+        _ramGovernor.TrimRequested -= _trimHandler;
+    }
+
+    internal void RegisterAllowedAssetPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        string full;
+        try
+        {
+            full = Path.GetFullPath(path);
+        }
+        catch
+        {
+            return;
+        }
+
+        lock (_assetAllowLock)
+        {
+            if (_allowedAssetPaths.Add(full))
+            {
+                _allowedAssetOrder.Enqueue(full);
+                while (_allowedAssetOrder.Count > MaxAllowedAssetPaths)
+                {
+                    var old = _allowedAssetOrder.Dequeue();
+                    _allowedAssetPaths.Remove(old);
+                }
+            }
+        }
+    }
+
+    internal bool IsAllowedLocalAssetPath(string fullPath)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath)) return false;
+        lock (_assetAllowLock)
+        {
+            if (_allowedAssetPaths.Contains(fullPath))
+            {
+                return true;
+            }
+        }
+
+        // Also allow files under Hydrogen's known user media/study roots (still extension-checked by MainWindow)
+        string?[] allowedRoots =
+        {
+            StudyVaultRoot,
+            DownloadsFolderPath,
+            PicturesFolderPath,
+            ScreenshotsFolderPath,
+            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
+            Environment.GetFolderPath(Environment.SpecialFolder.MyMusic)
+        };
+
+        foreach (var root in allowedRoots)
+        {
+            if (string.IsNullOrWhiteSpace(root)) continue;
+            try
+            {
+                string normRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)) + Path.DirectorySeparatorChar;
+                if (fullPath.StartsWith(normRoot, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            catch { }
+        }
+        return false;
     }
 
     public string StudyVaultRoot => _database.DefaultStudyVaultRoot;
@@ -434,6 +512,11 @@ public sealed class WebHostBridge
             {
                 var ram = FormatMemoryStats(_ramGovernor.GetMemoryStats());
                 var battery = _systemMonitor.GetBatteryStats();
+                int processCount;
+                var procs = Process.GetProcesses();
+                processCount = procs.Length;
+                foreach (var p in procs) { p.Dispose(); }
+
                 return new
                 {
                     ram,
@@ -445,10 +528,10 @@ public sealed class WebHostBridge
                         isCharging = battery.IsCharging,
                         isBatterySaverOn = battery.IsBatterySaverOn,
                         remainingMinutes = battery.RemainingMinutes,
-                        drainRatePctPerHour = battery.DrainRatePercentPerHour,
+                        drainRatePercentPerHour = battery.DrainRatePercentPerHour,
                         statusText = battery.StatusText
                     },
-                    processCount = Process.GetProcesses().Length
+                    processCount
                 };
             }
 
@@ -461,7 +544,9 @@ public sealed class WebHostBridge
             case "system.killProcess":
             {
                 int pid = GetInt(args, "pid") ?? 0;
-                var (ok, message) = await Task.Run(() => _systemMonitor.TerminateBackgroundProcess(pid)).ConfigureAwait(false);
+                string? expectedName = GetString(args, "expectedName");
+                string? expectedPath = GetString(args, "expectedPath");
+                var (ok, message) = await Task.Run(() => _systemMonitor.TerminateBackgroundProcess(pid, expectedName, expectedPath)).ConfigureAwait(false);
                 return new { ok, message };
             }
 
@@ -472,19 +557,34 @@ public sealed class WebHostBridge
             case "watcher.setActive":
             {
                 bool active = GetBool(args, "active") ?? true;
-                _settings.AutoWatchEnabled = active;
-                _autoWatch.SetEnabled(active);
-                _database.SaveSettings(_settings);
-                return new { active };
+                return await Task.Run(() =>
+                {
+                    lock (_settings)
+                    {
+                        _settings.AutoWatchEnabled = active;
+                        _database.SaveSettings(_settings);
+                    }
+                    _autoWatch.SetEnabled(active);
+                    return (object)new { active };
+                }).ConfigureAwait(false);
             }
 
             case "watcher.saveRule":
             {
                 long id = GetLong(args, "id") ?? 0;
-                string ruleName = GetString(args, "ruleName") ?? string.Empty;
-                string keyword = GetString(args, "keyword") ?? string.Empty;
-                string destPath = GetString(args, "destPath") ?? StudyVaultRoot;
+                string ruleName = (GetString(args, "ruleName") ?? string.Empty).Trim();
+                string keyword = (GetString(args, "keyword") ?? string.Empty).Trim();
+                string destPath = (GetString(args, "destPath") ?? StudyVaultRoot).Trim();
                 bool isEnabled = GetBool(args, "isEnabled") ?? true;
+                if (string.IsNullOrWhiteSpace(keyword) || keyword.All(c => c is '|' or ',' or '+' or '&' or ' ' or '\t'))
+                {
+                    throw new ArgumentException("Keyword pattern cannot be empty or contain only delimiters.");
+                }
+                if (string.IsNullOrWhiteSpace(destPath) || !Path.IsPathRooted(destPath) || destPath.StartsWith(@"\\", StringComparison.Ordinal))
+                {
+                    throw new ArgumentException("Destination must be a valid local directory path.");
+                }
+                string normDest = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destPath));
                 return await Task.Run(() =>
                 {
                     var saved = _database.SaveAutoWatchRule(new AutoWatchRule
@@ -492,7 +592,7 @@ public sealed class WebHostBridge
                         Id = id,
                         RuleName = ruleName,
                         KeywordPattern = keyword,
-                        DestinationPath = destPath,
+                        DestinationPath = normDest,
                         IsEnabled = isEnabled
                     });
                     return (object)MapRule(saved);
@@ -636,7 +736,7 @@ public sealed class WebHostBridge
                         isCharging = battery.IsCharging,
                         isBatterySaverOn = battery.IsBatterySaverOn,
                         remainingMinutes = battery.RemainingMinutes,
-                        drainRatePctPerHour = battery.DrainRatePercentPerHour,
+                        drainRatePercentPerHour = battery.DrainRatePercentPerHour,
                         statusText = battery.StatusText
                     }
                 });
@@ -670,7 +770,7 @@ public sealed class WebHostBridge
                 isCharging = false,
                 isBatterySaverOn = false,
                 remainingMinutes = 0,
-                drainRatePctPerHour = 0.0,
+                drainRatePercentPerHour = 0.0,
                 statusText = "Checking battery..."
             },
             uiStateJson = _database.GetSetting("WebUiState")
@@ -1789,6 +1889,11 @@ public sealed class WebHostBridge
         };
     }
 
+    private static readonly HashSet<string> ShallowSkipFolders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "node_modules", ".git", ".vs", "AppData", "$Recycle.Bin", "System Volume Information", "Windows"
+    };
+
     private static void SearchDirectoryShallow(
         string root,
         string query,
@@ -1804,21 +1909,21 @@ public sealed class WebHostBridge
             var opts = new EnumerationOptions
             {
                 IgnoreInaccessible = true,
-                AttributesToSkip = FileAttributes.System,
+                AttributesToSkip = FileAttributes.System | FileAttributes.ReparsePoint,
                 ReturnSpecialDirectories = false
             };
 
-            foreach (var entry in Directory.EnumerateFileSystemEntries(root, "*", opts))
+            foreach (var entry in new DirectoryInfo(root).EnumerateFileSystemInfos("*", opts))
             {
                 if (results.Count >= maxResults) break;
-                var name = Path.GetFileName(entry);
-                if (name.Contains(query, StringComparison.OrdinalIgnoreCase) && seen.Add(entry))
+                var name = entry.Name;
+                if (name.Contains(query, StringComparison.OrdinalIgnoreCase) && seen.Add(entry.FullName))
                 {
-                    results.Add(entry);
+                    results.Add(entry.FullName);
                 }
-                if (depth < maxDepth && Directory.Exists(entry))
+                if (depth < maxDepth && entry is DirectoryInfo && !ShallowSkipFolders.Contains(name))
                 {
-                    SearchDirectoryShallow(entry, query, maxDepth, results, seen, maxResults, depth + 1);
+                    SearchDirectoryShallow(entry.FullName, query, maxDepth, results, seen, maxResults, depth + 1);
                 }
             }
         }
@@ -1847,6 +1952,7 @@ public sealed class WebHostBridge
             string? res = null;
             if (!item.IsDirectory)
             {
+                RegisterAllowedAssetPath(item.FullPath);
                 long ver = item.LastModifiedLocal.Ticks;
                 string encoded = Uri.EscapeDataString(item.FullPath);
                 if (item.Kind == FileEntryKind.Image)
@@ -1953,11 +2059,11 @@ public sealed class WebHostBridge
         }
 
         var moved = new List<object>();
+        var normDest = NormalizePath(destDir);
         foreach (var src in sourcePaths)
         {
             if (string.IsNullOrWhiteSpace(src)) continue;
             var normSrc = NormalizePath(src);
-            var normDest = NormalizePath(destDir);
             if (normSrc.Equals(normDest, StringComparison.OrdinalIgnoreCase)) continue;
             var currentParent = NormalizePath(Path.GetDirectoryName(normSrc) ?? string.Empty);
             if (currentParent.Equals(normDest, StringComparison.OrdinalIgnoreCase)) continue;
@@ -1974,11 +2080,14 @@ public sealed class WebHostBridge
 
         if (moved.Count > 0) InvalidateUniversalPdfCache();
 
+        string destLabel = Path.GetFileName(Path.TrimEndingDirectorySeparator(normDest));
+        if (string.IsNullOrEmpty(destLabel)) destLabel = normDest;
+
         return new
         {
             ok = true,
             movedCount = moved.Count,
-            destFolder = Path.GetFileName(NormalizePath(destDir)),
+            destFolder = destLabel,
             moved,
             counts = GetSidebarCounts(),
             pinnedFolders = GetPinnedFoldersPayload()
@@ -1998,24 +2107,46 @@ public sealed class WebHostBridge
         }
         else if (target == FileSystemVirtualPaths.ThisPC)
         {
-            Process.Start(new ProcessStartInfo("explorer.exe", "shell:MyComputerFolder") { UseShellExecute = true });
+            using var pcProc = Process.Start(new ProcessStartInfo("explorer.exe", "shell:MyComputerFolder") { UseShellExecute = true });
             return new { ok = true };
         }
 
-        if (File.Exists(target))
+        if (target.StartsWith(@"\\", StringComparison.Ordinal))
         {
-            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{target}\"") { UseShellExecute = true });
+            throw new ArgumentException("Remote UNC paths are not allowed.");
         }
-        else if (Directory.Exists(target))
+
+        string fullTarget;
+        try
         {
-            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{target}\"") { UseShellExecute = true });
+            fullTarget = Path.GetFullPath(target);
+        }
+        catch
+        {
+            fullTarget = StudyVaultRoot;
+        }
+
+        if (File.Exists(fullTarget))
+        {
+            var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
+            psi.ArgumentList.Add($"/select,{fullTarget}");
+            using var proc = Process.Start(psi);
+        }
+        else if (Directory.Exists(fullTarget))
+        {
+            var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
+            psi.ArgumentList.Add(fullTarget);
+            using var proc = Process.Start(psi);
         }
         else
         {
-            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{StudyVaultRoot}\"") { UseShellExecute = true });
+            var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
+            psi.ArgumentList.Add(StudyVaultRoot);
+            using var proc = Process.Start(psi);
+            fullTarget = StudyVaultRoot;
         }
 
-        return new { ok = true, path = target };
+        return new { ok = true, path = fullTarget };
     }
 
     private object RenamePayload(string path, string newName)
@@ -2037,24 +2168,38 @@ public sealed class WebHostBridge
         };
     }
 
+    private static bool IsInsideRecycleBin(string path)
+    {
+        try
+        {
+            string full = Path.GetFullPath(path);
+            string? root = Path.GetPathRoot(full);
+            if (string.IsNullOrEmpty(root)) return false;
+            string recycleRoot = Path.Combine(root, "$Recycle.Bin");
+            return full.Equals(recycleRoot, StringComparison.OrdinalIgnoreCase) ||
+                   full.StartsWith(recycleRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private object DeletePayload(string path, bool permanent)
     {
         bool ok;
-        if (permanent || path.Contains("$Recycle.Bin", StringComparison.OrdinalIgnoreCase))
+        if (permanent || IsInsideRecycleBin(path))
         {
             ok = _fileSystem.DeletePermanently(path);
         }
         else
         {
             ok = _fileSystem.DeleteToRecycleBin(path);
-            if (ok)
-            {
-                _database.RemovePinnedFolder(path);
-            }
         }
 
         if (ok)
         {
+            _database.RemovePinnedFolder(path);
             InvalidateUniversalPdfCache();
         }
 
@@ -2068,14 +2213,17 @@ public sealed class WebHostBridge
 
     private async Task<object> ReadPreviewPayloadAsync(string path)
     {
-        if (!File.Exists(path))
+        if (string.IsNullOrWhiteSpace(path) || path.StartsWith(@"\\", StringComparison.Ordinal) || !File.Exists(path))
         {
             return new { kind = "text", content = "File not found on disk." };
         }
 
-        var fi = new FileInfo(path);
+        string fullPath = Path.GetFullPath(path);
+        RegisterAllowedAssetPath(fullPath);
+
+        var fi = new FileInfo(fullPath);
         var ext = fi.Extension.ToLowerInvariant();
-        string encoded = Uri.EscapeDataString(path);
+        string encoded = Uri.EscapeDataString(fullPath);
         long ver = fi.LastWriteTime.Ticks;
         string sizeDisplay = FileSystemService.FormatBytes(fi.Length);
         string modifiedDisplay = fi.LastWriteTime.ToString("d MMM yyyy, HH:mm");
@@ -2085,14 +2233,14 @@ public sealed class WebHostBridge
             int pageCount = 1;
             try
             {
-                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 using var ras = fs.AsRandomAccessStream();
                 var doc = await PdfDocument.LoadFromStreamAsync(ras);
                 pageCount = Math.Max(1, (int)doc.PageCount);
             }
             catch { }
 
-            var pdfText = await Task.Run(() => FileSystemService.ReadPdfPreview(path, maxPages: 4, maxChars: 8000)).ConfigureAwait(false);
+            var pdfText = await Task.Run(() => FileSystemService.ReadPdfPreview(fullPath, maxPages: 4, maxChars: 8000)).ConfigureAwait(false);
             return new
             {
                 kind = "pdf",
@@ -2132,21 +2280,25 @@ public sealed class WebHostBridge
 
         if (ext == ".zip")
         {
-            var entries = new List<object>();
-            try
+            var entries = await Task.Run(() =>
             {
-                using var zip = ZipFile.OpenRead(path);
-                foreach (var entry in zip.Entries.Take(150))
+                var list = new List<object>();
+                try
                 {
-                    entries.Add(new
+                    using var zip = ZipFile.OpenRead(fullPath);
+                    foreach (var entry in zip.Entries.Take(150))
                     {
-                        name = entry.FullName,
-                        sizeDisplay = FileSystemService.FormatBytes(entry.Length),
-                        isDir = string.IsNullOrEmpty(entry.Name)
-                    });
+                        list.Add(new
+                        {
+                            name = entry.FullName,
+                            sizeDisplay = FileSystemService.FormatBytes(entry.Length),
+                            isDir = string.IsNullOrEmpty(entry.Name)
+                        });
+                    }
                 }
-            }
-            catch { }
+                catch { }
+                return list;
+            }).ConfigureAwait(false);
 
             return new
             {
@@ -2161,7 +2313,7 @@ public sealed class WebHostBridge
         bool isPlainTextDoc = ext is ".txt" or ".md" or ".csv" or ".rtf" or ".log" or ".ini" or ".cfg" or ".yml" or ".yaml";
         if (fileKind == FileEntryKind.Code || isPlainTextDoc)
         {
-            var text = await Task.Run(() => _fileSystem.ReadTextPreview(path, maxBytes: 131072)).ConfigureAwait(false);
+            var text = await Task.Run(() => _fileSystem.ReadTextPreview(fullPath, maxBytes: 131072)).ConfigureAwait(false);
             return new
             {
                 kind = "text",
@@ -2181,51 +2333,131 @@ public sealed class WebHostBridge
         };
     }
 
+    private static readonly HashSet<string> DangerousLaunchExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".exe", ".com", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse",
+        ".wsf", ".wsh", ".hta", ".msi", ".msp", ".scr", ".pif", ".reg", ".lnk"
+    };
+
     private async Task<object> OpenExternalAsync(string path)
     {
-        if (File.Exists(path) && path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(path) || path.StartsWith(@"\\", StringComparison.Ordinal))
         {
-            var (ok, msg) = await IpcBridgeService.OpenInUraniumDocsAsync(new[] { path }).ConfigureAwait(false);
+            return new { ok = false, message = "Blocked remote or invalid path." };
+        }
+
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(path);
+        }
+        catch
+        {
+            return new { ok = false, message = "Invalid file path." };
+        }
+
+        if (!File.Exists(fullPath))
+        {
+            return new { ok = false, message = "File not found." };
+        }
+
+        if (fullPath.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+        {
+            var (ok, msg) = await IpcBridgeService.OpenInUraniumDocsAsync(new[] { fullPath }).ConfigureAwait(false);
             if (ok)
             {
                 return new { ok = true, message = msg };
             }
         }
 
-        _fileSystem.OpenWithDefaultApp(path);
-        return new { ok = true, message = $"Opened {Path.GetFileName(path)}" };
+        string ext = Path.GetExtension(fullPath);
+        if (DangerousLaunchExtensions.Contains(ext))
+        {
+            bool confirmed = await RunOnUiThreadAsync(async () =>
+            {
+                if (_window.Content?.XamlRoot is null) return false;
+                var dialog = new Microsoft.UI.Xaml.Controls.ContentDialog
+                {
+                    XamlRoot = _window.Content.XamlRoot,
+                    Title = "Run Executable or Script?",
+                    Content = $"Are you sure you want to open:\n\n{Path.GetFileName(fullPath)}\n({fullPath})\n\nExecutable files and scripts can modify your system.",
+                    PrimaryButtonText = "Open",
+                    CloseButtonText = "Cancel",
+                    DefaultButton = Microsoft.UI.Xaml.Controls.ContentDialogButton.Close
+                };
+                return await dialog.ShowAsync() == Microsoft.UI.Xaml.Controls.ContentDialogResult.Primary;
+            }).ConfigureAwait(false);
+
+            if (!confirmed)
+            {
+                return new { ok = false, message = "Launch cancelled." };
+            }
+        }
+
+        _fileSystem.OpenWithDefaultApp(fullPath);
+        return new { ok = true, message = $"Opened {Path.GetFileName(fullPath)}" };
     }
+
+    private const long MaxUploadBytes = 25L * 1024 * 1024;
+    private const int MaxUploadBase64Chars = 35 * 1024 * 1024;
 
     private object SaveUploadPayload(string destDir, string fileName, string base64)
     {
-        if (!Directory.Exists(destDir))
+        if (string.IsNullOrWhiteSpace(destDir) || destDir.StartsWith(@"\\", StringComparison.Ordinal))
         {
-            Directory.CreateDirectory(destDir);
+            throw new ArgumentException("Invalid upload destination directory.");
         }
 
-        var cleanName = Path.GetFileName(fileName);
+        string fullDest = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destDir));
+        string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        if (!string.IsNullOrEmpty(winDir) &&
+            fullDest.StartsWith(Path.TrimEndingDirectorySeparator(Path.GetFullPath(winDir)), StringComparison.OrdinalIgnoreCase))
+        {
+            throw new UnauthorizedAccessException("Cannot upload files into Windows system directories.");
+        }
+
+        if (!string.IsNullOrEmpty(base64) && base64.Length > MaxUploadBase64Chars)
+        {
+            throw new InvalidOperationException("File exceeds the 25 MB in-app upload limit.");
+        }
+
+        byte[] bytes = string.IsNullOrEmpty(base64) ? Array.Empty<byte>() : Convert.FromBase64String(base64);
+        if (bytes.LongLength > MaxUploadBytes)
+        {
+            throw new InvalidOperationException("File exceeds the 25 MB in-app upload limit.");
+        }
+
+        if (!Directory.Exists(fullDest))
+        {
+            Directory.CreateDirectory(fullDest);
+        }
+
+        var cleanName = Path.GetFileName(fileName ?? string.Empty).Trim();
         foreach (char c in Path.GetInvalidFileNameChars())
         {
             cleanName = cleanName.Replace(c, '_');
         }
-        if (string.IsNullOrWhiteSpace(cleanName))
+        if (!FileSystemService.IsValidSingleSegmentName(cleanName))
         {
             cleanName = "uploaded_file.bin";
         }
 
-        var targetPath = FileSystemService.GetCollisionSafePath(destDir, cleanName);
-        byte[] bytes = string.IsNullOrEmpty(base64) ? Array.Empty<byte>() : Convert.FromBase64String(base64);
+        var targetPath = FileSystemService.GetCollisionSafePath(fullDest, cleanName);
         File.WriteAllBytes(targetPath, bytes);
+        RegisterAllowedAssetPath(targetPath);
         if (targetPath.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
         {
             InvalidateUniversalPdfCache();
         }
 
+        string destLabel = Path.GetFileName(fullDest);
+        if (string.IsNullOrEmpty(destLabel)) destLabel = fullDest;
+
         return new
         {
             path = targetPath,
             name = Path.GetFileName(targetPath),
-            destFolder = Path.GetFileName(destDir)
+            destFolder = destLabel
         };
     }
 
@@ -2403,13 +2635,6 @@ public sealed class WebHostBridge
         if (replaceId > 0)
         {
             _database.RemoveAutoWatchSource(replaceId);
-        }
-        else
-        {
-            foreach (var existing in _database.GetAutoWatchSources())
-            {
-                _database.RemoveAutoWatchSource(existing.Id);
-            }
         }
         _database.AddAutoWatchSource(picked);
         _autoWatch.ReloadWatchers();
@@ -2609,11 +2834,18 @@ public sealed class WebHostBridge
     {
         if (_window.DispatcherQueue.HasThreadAccess)
         {
-            return Task.FromResult(func());
+            try
+            {
+                return Task.FromResult(func());
+            }
+            catch (Exception ex)
+            {
+                return Task.FromException<T>(ex);
+            }
         }
 
-        var tcs = new TaskCompletionSource<T>();
-        _window.DispatcherQueue.TryEnqueue(() =>
+        var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool queued = _window.DispatcherQueue.TryEnqueue(() =>
         {
             try
             {
@@ -2624,13 +2856,17 @@ public sealed class WebHostBridge
                 tcs.SetException(ex);
             }
         });
+        if (!queued)
+        {
+            tcs.TrySetCanceled();
+        }
         return tcs.Task;
     }
 
     private Task<T> RunOnUiThreadAsync<T>(Func<Task<T>> func)
     {
-        var tcs = new TaskCompletionSource<T>();
-        _window.DispatcherQueue.TryEnqueue(async () =>
+        var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool queued = _window.DispatcherQueue.TryEnqueue(async () =>
         {
             try
             {
@@ -2641,6 +2877,10 @@ public sealed class WebHostBridge
                 tcs.SetException(ex);
             }
         });
+        if (!queued)
+        {
+            tcs.TrySetCanceled();
+        }
         return tcs.Task;
     }
 

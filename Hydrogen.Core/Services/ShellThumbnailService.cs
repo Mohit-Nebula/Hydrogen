@@ -29,7 +29,8 @@ public sealed class ShellThumbnailService : IDisposable
 
     private long _currentCacheBytes;
     private long _currentEncodedBytes;
-    private bool _disposed;
+    private int _disposed;
+    private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     public (int Count, long TotalBytes) GetCacheStats()
     {
@@ -57,14 +58,14 @@ public sealed class ShellThumbnailService : IDisposable
 
     public void StoreEncodedThumbnail(string cacheKey, byte[] bytes)
     {
-        if (_disposed || bytes.Length == 0 || bytes.Length > MaxEncodedCacheBytes)
+        if (IsDisposed || bytes.Length == 0 || bytes.Length > MaxEncodedCacheBytes)
         {
             return;
         }
 
         lock (_cacheLock)
         {
-            if (_disposed) return;
+            if (IsDisposed) return;
 
             if (_encodedMap.TryGetValue(cacheKey, out var existing))
             {
@@ -96,7 +97,7 @@ public sealed class ShellThumbnailService : IDisposable
         int requestedSizePx,
         CancellationToken cancellationToken = default)
     {
-        if (_disposed || string.IsNullOrWhiteSpace(path))
+        if (IsDisposed || string.IsNullOrWhiteSpace(path))
         {
             return null;
         }
@@ -239,7 +240,7 @@ public sealed class ShellThumbnailService : IDisposable
         List<RefCountedBitmap> evicted = new();
         lock (_cacheLock)
         {
-            if (_disposed)
+            if (IsDisposed)
             {
                 entry.ReleaseCacheRef();
                 return;
@@ -441,15 +442,13 @@ public sealed class ShellThumbnailService : IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
 
-        _disposed = true;
         ClearCache();
         _staPool.Dispose();
-        _concurrencyGate.Dispose();
     }
 
     private readonly record struct ThumbnailKey : IEquatable<ThumbnailKey>
@@ -517,7 +516,7 @@ public sealed class ShellThumbnailService : IDisposable
     {
         private readonly BlockingCollection<Action> _queue = new();
         private readonly Thread[] _threads;
-        private bool _disposed;
+        private int _disposed;
 
         public StaWorkerPool(int threadCount)
         {
@@ -537,38 +536,46 @@ public sealed class ShellThumbnailService : IDisposable
 
         public Task<T> RunAsync<T>(Func<T> work, CancellationToken cancellationToken)
         {
-            if (_disposed)
+            if (Volatile.Read(ref _disposed) != 0 || cancellationToken.IsCancellationRequested)
             {
-                return Task.FromCanceled<T>(new CancellationToken(canceled: true));
+                return Task.FromCanceled<T>(cancellationToken.IsCancellationRequested ? cancellationToken : new CancellationToken(canceled: true));
             }
 
             var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var reg = cancellationToken.CanBeCanceled
+                ? cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken))
+                : default;
+
             try
             {
                 _queue.Add(() =>
                 {
-                    if (cancellationToken.IsCancellationRequested)
+                    using (reg)
                     {
-                        tcs.TrySetCanceled(cancellationToken);
-                        return;
-                    }
+                        if (cancellationToken.IsCancellationRequested || tcs.Task.IsCanceled)
+                        {
+                            tcs.TrySetCanceled(cancellationToken);
+                            return;
+                        }
 
-                    try
-                    {
-                        tcs.TrySetResult(work());
-                    }
-                    catch (OperationCanceledException oce)
-                    {
-                        tcs.TrySetCanceled(oce.CancellationToken);
-                    }
-                    catch (Exception ex)
-                    {
-                        tcs.TrySetException(ex);
+                        try
+                        {
+                            tcs.TrySetResult(work());
+                        }
+                        catch (OperationCanceledException oce)
+                        {
+                            tcs.TrySetCanceled(oce.CancellationToken);
+                        }
+                        catch (Exception ex)
+                        {
+                            tcs.TrySetException(ex);
+                        }
                     }
                 });
             }
             catch (InvalidOperationException)
             {
+                reg.Dispose();
                 tcs.TrySetCanceled();
             }
 
@@ -585,12 +592,30 @@ public sealed class ShellThumbnailService : IDisposable
 
         public void Dispose()
         {
-            if (_disposed)
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
             {
                 return;
             }
-            _disposed = true;
             _queue.CompleteAdding();
+            bool allExited = true;
+            foreach (var thread in _threads)
+            {
+                try
+                {
+                    if (!thread.Join(TimeSpan.FromMilliseconds(500)))
+                    {
+                        allExited = false;
+                    }
+                }
+                catch
+                {
+                    allExited = false;
+                }
+            }
+            if (allExited)
+            {
+                _queue.Dispose();
+            }
         }
     }
 }

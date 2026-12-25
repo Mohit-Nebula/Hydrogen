@@ -60,6 +60,8 @@ public sealed partial class MainWindow : Window
     private bool _suppressNotesSave;
     private bool _forceCloseConfirmed;
     private bool _closingPromptOpen;
+    private bool _dialogOpen;
+    private readonly SemaphoreSlim _tabLifecycleGate = new(1, 1);
     private string _activeSidebarTab = "folders";
     private string _activeSettingsTab = "appearance";
     private string _selectedFolderIcon = "⚛️";
@@ -195,10 +197,29 @@ public sealed partial class MainWindow : Window
     {
         _ramGovernor.MemoryUpdated += OnMemoryUpdated;
         _ipcServer.MessageReceived += OnIpcMessageReceived;
-        _pdfIndex.IndexUpdated += (_, _) => DispatcherQueue.TryEnqueue(UpdatePdfIndexStatsLabel);
-        _studyTimer.Tick += (_, _) => DispatcherQueue.TryEnqueue(UpdateTimerUi);
-        _studyTimer.StateChanged += (_, _) => DispatcherQueue.TryEnqueue(UpdateTimerUi);
-        _studyTimer.PhaseCompleted += (_, phase) => DispatcherQueue.TryEnqueue(() =>
+        _pdfIndex.IndexUpdated += OnPdfIndexUpdated;
+        _studyTimer.Tick += OnStudyTimerTick;
+        _studyTimer.StateChanged += OnStudyTimerStateChanged;
+        _studyTimer.PhaseCompleted += OnStudyTimerPhaseCompleted;
+
+        _autoHibernateTimer.Interval = TimeSpan.FromSeconds(5);
+        _autoHibernateTimer.Tick += OnAutoHibernateTimerTick;
+        _autoHibernateTimer.Start();
+
+        Closed += OnWindowClosed;
+    }
+
+    private void OnPdfIndexUpdated(object? sender, EventArgs e) =>
+        DispatcherQueue.TryEnqueue(UpdatePdfIndexStatsLabel);
+
+    private void OnStudyTimerTick(object? sender, EventArgs e) =>
+        DispatcherQueue.TryEnqueue(UpdateTimerUi);
+
+    private void OnStudyTimerStateChanged(object? sender, EventArgs e) =>
+        DispatcherQueue.TryEnqueue(UpdateTimerUi);
+
+    private void OnStudyTimerPhaseCompleted(object? sender, StudyTimerPhase phase) =>
+        DispatcherQueue.TryEnqueue(() =>
         {
             StatusText.Text = phase switch
             {
@@ -207,13 +228,6 @@ public sealed partial class MainWindow : Window
                 _ => "⏱️ Mock Test time completed! Click Finish to view report."
             };
         });
-
-        _autoHibernateTimer.Interval = TimeSpan.FromSeconds(5);
-        _autoHibernateTimer.Tick += OnAutoHibernateTimerTick;
-        _autoHibernateTimer.Start();
-
-        Closed += OnWindowClosed;
-    }
 
     private void WirePaneEvents(PdfViewportControl pane)
     {
@@ -299,21 +313,28 @@ public sealed partial class MainWindow : Window
     private async void OnRootDrop(object sender, DragEventArgs e)
     {
         DropOverlay.Visibility = Visibility.Collapsed;
-        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+        try
         {
-            return;
+            if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+            {
+                return;
+            }
+
+            var items = await e.DataView.GetStorageItemsAsync();
+            var pdfs = items
+                .OfType<StorageFile>()
+                .Where(f => f.Path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+                .Select(f => f.Path)
+                .ToArray();
+
+            if (pdfs.Length > 0)
+            {
+                await OpenPdfFilesAsync(pdfs);
+            }
         }
-
-        var items = await e.DataView.GetStorageItemsAsync();
-        var pdfs = items
-            .OfType<StorageFile>()
-            .Where(f => f.Path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
-            .Select(f => f.Path)
-            .ToArray();
-
-        if (pdfs.Length > 0)
+        catch (Exception ex)
         {
-            await OpenPdfFilesAsync(pdfs);
+            StatusText.Text = $"Drop failed: {ex.Message}";
         }
     }
 
@@ -410,7 +431,11 @@ public sealed partial class MainWindow : Window
         UpdateWorkspaceVisibility();
     }
 
-    private async void OnReopenClosedTabClick(object sender, RoutedEventArgs e) => await ReopenLastClosedTabAsync();
+    private async void OnReopenClosedTabClick(object sender, RoutedEventArgs e)
+    {
+        try { await ReopenLastClosedTabAsync(); }
+        catch (Exception ex) { StatusText.Text = $"Reopen tab failed: {ex.Message}"; }
+    }
 
     private async Task ReopenLastClosedTabAsync()
     {
@@ -465,112 +490,177 @@ public sealed partial class MainWindow : Window
 
     private async Task ActivateTabAsync(PdfTabSession tab, PdfViewportControl targetPane)
     {
-        _ramGovernor.NotifyUserActivity();
-
-        if (targetPane.Session is { } previous)
+        await _tabLifecycleGate.WaitAsync();
+        try
         {
-            PersistTabReadingState(previous);
-        }
+            _ramGovernor.NotifyUserActivity();
 
-        foreach (var t in Tabs)
-        {
-            t.IsActive = false;
-        }
-
-        if (ReferenceEquals(targetPane, SecondaryPdfPane) && _isSplitView)
-        {
-            _secondaryTab = tab;
-        }
-        else
-        {
-            _primaryTab = tab;
-            _activePane = PrimaryPdfPane;
-        }
-
-        if (_primaryTab is not null) _primaryTab.IsActive = true;
-        if (_isSplitView && _secondaryTab is not null) _secondaryTab.IsActive = true;
-
-        tab.LastActivatedUtc = DateTime.UtcNow;
-
-        if (tab.DocumentHandle == IntPtr.Zero)
-        {
-            try
+            if (targetPane.Session is { } previous)
             {
-                StatusText.Text = $"Waking {tab.Title}...";
-                string sourceToOpen = !string.IsNullOrWhiteSpace(tab.HibernatedSnapshotPath) && File.Exists(tab.HibernatedSnapshotPath)
-                    ? tab.HibernatedSnapshotPath
-                    : tab.FilePath;
-                var (handle, count, _, _) = await _pdfium.OpenDocumentAsync(sourceToOpen);
-                tab.DocumentHandle = handle;
-                tab.TotalPages = count;
-                tab.CurrentPageIndex = Math.Clamp(tab.CurrentPageIndex, 0, Math.Max(0, count - 1));
-                tab.IsSleeping = false;
+                PersistTabReadingState(previous);
             }
-            catch (Exception ex)
+
+            // Wake document before mutating active tab references so open failure keeps prior view intact
+            if (tab.DocumentHandle == IntPtr.Zero)
             {
-                StatusText.Text = ex.Message;
+                try
+                {
+                    StatusText.Text = $"Waking {tab.Title}...";
+                    string sourceToOpen = !string.IsNullOrWhiteSpace(tab.HibernatedSnapshotPath) && File.Exists(tab.HibernatedSnapshotPath)
+                        ? tab.HibernatedSnapshotPath
+                        : tab.FilePath;
+                    var (handle, count, _, _) = await _pdfium.OpenDocumentAsync(sourceToOpen);
+                    tab.DocumentHandle = handle;
+                    tab.TotalPages = count;
+                    tab.CurrentPageIndex = Math.Clamp(tab.CurrentPageIndex, 0, Math.Max(0, count - 1));
+                    tab.IsSleeping = false;
+                }
+                catch (Exception ex)
+                {
+                    StatusText.Text = ex.Message;
+                    return;
+                }
+            }
+
+            if (!Tabs.Contains(tab))
+            {
+                var orphan = tab.DocumentHandle;
+                tab.DocumentHandle = IntPtr.Zero;
+                await _pdfium.CloseDocumentAsync(orphan);
                 return;
             }
-        }
 
-        await targetPane.LoadSessionAsync(tab, _settings.ReadingMode);
+            // Flush any debounced note edits before changing active tab
+            FlushPendingNotesSave();
 
-        // Immediately hibernate background tabs unless user opted for delayed auto-hibernation
-        if (_prefs.AutoHibernateSeconds > 0 && _prefs.AutoHibernateSeconds <= 15)
-        {
-            await HibernateInactiveTabsAsync();
-        }
-        else if (_prefs.AutoHibernateSeconds > 0)
-        {
-            // Keep at most 2 awake handles for instant switching until auto-hibernate timer sweeps
-            await HibernateExcessBackgroundTabsAsync(maxAwakeBackground: 1);
-        }
+            foreach (var t in Tabs)
+            {
+                t.IsActive = false;
+            }
 
-        if (ReferenceEquals(targetPane, _activePane))
-        {
-            await RefreshSidebarForSessionAsync(tab);
-            LoadNotesForSession(tab);
-            SyncToolbarFromActivePane();
-            ClearSearchHighlights();
-        }
-        else if (_isSplitView)
-        {
-            SyncSplitPaneHeader();
-        }
+            if (ReferenceEquals(targetPane, SecondaryPdfPane) && _isSplitView)
+            {
+                _secondaryTab = tab;
+            }
+            else
+            {
+                _primaryTab = tab;
+                _activePane = PrimaryPdfPane;
+            }
 
-        _isHomeViewVisible = false;
-        UpdateWorkspaceVisibility();
-        UpdateMemoryTelemetry(_ramGovernor.GetMemoryStats());
+            if (_primaryTab is not null) _primaryTab.IsActive = true;
+            if (_isSplitView && _secondaryTab is not null) _secondaryTab.IsActive = true;
+
+            tab.LastActivatedUtc = DateTime.UtcNow;
+
+            await targetPane.LoadSessionAsync(tab, _settings.ReadingMode);
+
+            // Immediately hibernate background tabs unless user opted for delayed auto-hibernation
+            if (_prefs.AutoHibernateSeconds > 0 && _prefs.AutoHibernateSeconds <= 15)
+            {
+                await HibernateInactiveTabsCoreAsync();
+            }
+            else if (_prefs.AutoHibernateSeconds > 0)
+            {
+                await HibernateExcessBackgroundTabsCoreAsync(maxAwakeBackground: 1);
+            }
+
+            if (ReferenceEquals(targetPane, _activePane))
+            {
+                await RefreshSidebarForSessionAsync(tab);
+                LoadNotesForSession(tab);
+                SyncToolbarFromActivePane();
+                ClearSearchHighlights();
+            }
+            else if (_isSplitView)
+            {
+                SyncSplitPaneHeader();
+            }
+
+            _isHomeViewVisible = false;
+            UpdateWorkspaceVisibility();
+            UpdateMemoryTelemetry(_ramGovernor.GetMemoryStats());
+        }
+        finally
+        {
+            _tabLifecycleGate.Release();
+        }
     }
 
     private async Task HibernateTabAsync(PdfTabSession tab)
     {
+        await _tabLifecycleGate.WaitAsync();
+        try
+        {
+            await HibernateTabCoreAsync(tab);
+        }
+        finally
+        {
+            _tabLifecycleGate.Release();
+        }
+    }
+
+    private async Task HibernateTabCoreAsync(PdfTabSession tab)
+    {
         if (tab.DocumentHandle == IntPtr.Zero) return;
 
         PersistTabReadingState(tab);
+
+        string? oldSnapshot = tab.HibernatedSnapshotPath;
+        string? newSnapshot = null;
 
         if (tab.IsDirty)
         {
             try
             {
                 Directory.CreateDirectory(TempEditsDirectory);
-                string snapshotPath = Path.Combine(TempEditsDirectory, $"{tab.Id:N}.pdf");
-                await _pdfium.SaveDocumentToFileAsync(tab.DocumentHandle, snapshotPath);
-                tab.HibernatedSnapshotPath = snapshotPath;
+                // Write to a fresh unique path so PDFium never conflicts with an open prior snapshot
+                newSnapshot = Path.Combine(TempEditsDirectory, $"{tab.Id:N}_{Guid.NewGuid():N}.pdf");
+                await _pdfium.SaveDocumentToFileAsync(tab.DocumentHandle, newSnapshot);
             }
-            catch
+            catch (Exception ex)
             {
-                // Keep sleeping gracefully even if temp write failed
+                if (newSnapshot is not null)
+                {
+                    try { if (File.Exists(newSnapshot)) File.Delete(newSnapshot); } catch { }
+                }
+                // Abort hibernation instead of destroying unsaved edits
+                StatusText.Text = $"Could not hibernate \"{tab.Title}\" (temp snapshot failed): {ex.Message}";
+                return;
             }
         }
 
         var handle = tab.DocumentHandle;
         tab.DocumentHandle = IntPtr.Zero;
         tab.IsSleeping = true;
+        if (newSnapshot is not null)
+        {
+            tab.HibernatedSnapshotPath = newSnapshot;
+        }
         await _pdfium.CloseDocumentAsync(handle);
+
+        if (newSnapshot is not null &&
+            !string.IsNullOrWhiteSpace(oldSnapshot) &&
+            !string.Equals(oldSnapshot, newSnapshot, StringComparison.OrdinalIgnoreCase))
+        {
+            try { if (File.Exists(oldSnapshot)) File.Delete(oldSnapshot); } catch { }
+        }
     }
 
     private async Task HibernateInactiveTabsAsync()
+    {
+        await _tabLifecycleGate.WaitAsync();
+        try
+        {
+            await HibernateInactiveTabsCoreAsync();
+        }
+        finally
+        {
+            _tabLifecycleGate.Release();
+        }
+    }
+
+    private async Task HibernateInactiveTabsCoreAsync()
     {
         foreach (var tab in Tabs.ToList())
         {
@@ -579,12 +669,25 @@ public sealed partial class MainWindow : Window
 
             if (!neededInPrimary && !neededInSecondary && tab.DocumentHandle != IntPtr.Zero)
             {
-                await HibernateTabAsync(tab);
+                await HibernateTabCoreAsync(tab);
             }
         }
     }
 
     private async Task HibernateExcessBackgroundTabsAsync(int maxAwakeBackground)
+    {
+        await _tabLifecycleGate.WaitAsync();
+        try
+        {
+            await HibernateExcessBackgroundTabsCoreAsync(maxAwakeBackground);
+        }
+        finally
+        {
+            _tabLifecycleGate.Release();
+        }
+    }
+
+    private async Task HibernateExcessBackgroundTabsCoreAsync(int maxAwakeBackground)
     {
         var awakeBackground = Tabs
             .Where(t => !ReferenceEquals(t, _primaryTab)
@@ -596,63 +699,96 @@ public sealed partial class MainWindow : Window
 
         foreach (var tab in awakeBackground)
         {
-            await HibernateTabAsync(tab);
+            await HibernateTabCoreAsync(tab);
         }
     }
 
     private async void OnAutoHibernateTimerTick(object? sender, object e)
     {
-        if (_prefs.AutoHibernateSeconds <= 0 || Tabs.Count <= 1) return;
-
-        var cutoff = DateTime.UtcNow.AddSeconds(-_prefs.AutoHibernateSeconds);
-        var staleTabs = Tabs
-            .Where(t => !ReferenceEquals(t, _primaryTab)
-                        && !(_isSplitView && ReferenceEquals(t, _secondaryTab))
-                        && t.DocumentHandle != IntPtr.Zero
-                        && t.LastActivatedUtc <= cutoff)
-            .ToList();
-
-        if (staleTabs.Count == 0) return;
-
-        foreach (var tab in staleTabs)
+        try
         {
-            await HibernateTabAsync(tab);
-        }
+            if (_prefs.AutoHibernateSeconds <= 0 || Tabs.Count <= 1) return;
 
-        UpdateMemoryTelemetry(_ramGovernor.GetMemoryStats());
+            var cutoff = DateTime.UtcNow.AddSeconds(-_prefs.AutoHibernateSeconds);
+            var staleTabs = Tabs
+                .Where(t => !ReferenceEquals(t, _primaryTab)
+                            && !(_isSplitView && ReferenceEquals(t, _secondaryTab))
+                            && t.DocumentHandle != IntPtr.Zero
+                            && t.LastActivatedUtc <= cutoff)
+                .ToList();
+
+            if (staleTabs.Count == 0) return;
+
+            foreach (var tab in staleTabs)
+            {
+                await HibernateTabAsync(tab);
+            }
+
+            UpdateMemoryTelemetry(_ramGovernor.GetMemoryStats());
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Auto-hibernate warning: {ex.Message}";
+        }
     }
 
     private async void OnHibernateSingleTabClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button btn && btn.Tag is Guid id)
+        try
         {
-            var tab = Tabs.FirstOrDefault(t => t.Id == id);
-            if (tab is not null && !ReferenceEquals(tab, _primaryTab) && !(_isSplitView && ReferenceEquals(tab, _secondaryTab)))
+            if (sender is Button btn && btn.Tag is Guid id)
             {
-                await HibernateTabAsync(tab);
-                UpdateMemoryTelemetry(_ramGovernor.GetMemoryStats());
-                StatusText.Text = $"💤 Hibernated {tab.Title}";
+                var tab = Tabs.FirstOrDefault(t => t.Id == id);
+                if (tab is not null && !ReferenceEquals(tab, _primaryTab) && !(_isSplitView && ReferenceEquals(tab, _secondaryTab)))
+                {
+                    await HibernateTabAsync(tab);
+                    UpdateMemoryTelemetry(_ramGovernor.GetMemoryStats());
+                    StatusText.Text = $"💤 Hibernated {tab.Title}";
+                }
             }
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Hibernate failed: {ex.Message}";
         }
     }
 
     private async void OnHibernateAllBackgroundClick(object sender, RoutedEventArgs e)
     {
-        int before = Tabs.Count(t => !t.IsSleeping);
-        await HibernateInactiveTabsAsync();
-        var afterStats = await Task.Run(() => _ramGovernor.TrimMemory(evictThumbnailsFraction: 0.35));
-        UpdateMemoryTelemetry(afterStats);
-        int hibernatedNow = Math.Max(0, before - Tabs.Count(t => !t.IsSleeping));
-        StatusText.Text = hibernatedNow > 0
-            ? $"💤 Hibernated {hibernatedNow} background tab(s) • {afterStats.PrivateWorkingSetMegabytes:0.1} MB"
-            : "All background tabs already hibernated";
+        try
+        {
+            int before = Tabs.Count(t => !t.IsSleeping);
+            await HibernateInactiveTabsAsync();
+            var afterStats = await Task.Run(() => _ramGovernor.TrimMemory(evictThumbnailsFraction: 0.35));
+            UpdateMemoryTelemetry(afterStats);
+            int hibernatedNow = Math.Max(0, before - Tabs.Count(t => !t.IsSleeping));
+            StatusText.Text = hibernatedNow > 0
+                ? $"💤 Hibernated {hibernatedNow} background tab(s) • {afterStats.PrivateWorkingSetMegabytes:0.1} MB"
+                : "All background tabs already hibernated";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Hibernate all failed: {ex.Message}";
+        }
     }
 
     private async Task CloseTabAsync(PdfTabSession tab, bool bypassDirtyPrompt = false)
     {
+        if (!Tabs.Contains(tab)) return;
+
         if (!bypassDirtyPrompt && tab.IsDirty)
         {
-            var choice = await PromptSaveDirtyTabAsync(tab);
+            if (_dialogOpen) return;
+            _dialogOpen = true;
+            ContentDialogResult choice;
+            try
+            {
+                choice = await PromptSaveDirtyTabAsync(tab);
+            }
+            finally
+            {
+                _dialogOpen = false;
+            }
             if (choice == ContentDialogResult.None) return;
             if (choice == ContentDialogResult.Primary)
             {
@@ -661,57 +797,78 @@ public sealed partial class MainWindow : Window
             }
         }
 
-        PersistTabReadingState(tab);
+        PdfTabSession? nextPrimaryToActivate = null;
 
-        _closedTabs.Push(new ClosedPdfTabEntry
+        await _tabLifecycleGate.WaitAsync();
+        try
         {
-            FilePath = tab.FilePath,
-            Title = tab.Title,
-            CurrentPageIndex = tab.CurrentPageIndex,
-            ScrollOffsetY = tab.ScrollOffsetY,
-            ScrollOffsetRatio = tab.ScrollOffsetRatio,
-            ZoomPercent = tab.ZoomPercent,
-            ZoomMode = tab.ZoomMode,
-            TotalPages = tab.TotalPages
-        });
-        UpdateReopenButtonVisibility();
+            if (!Tabs.Contains(tab)) return;
 
-        if (ReferenceEquals(tab, _primaryTab)) PrimaryPdfPane.ClearDocument();
-        if (ReferenceEquals(tab, _secondaryTab)) SecondaryPdfPane.ClearDocument();
+            FlushPendingNotesSave();
+            PersistTabReadingState(tab);
 
-        if (tab.DocumentHandle != IntPtr.Zero)
+            _closedTabs.Push(new ClosedPdfTabEntry
+            {
+                FilePath = tab.FilePath,
+                Title = tab.Title,
+                CurrentPageIndex = tab.CurrentPageIndex,
+                ScrollOffsetY = tab.ScrollOffsetY,
+                ScrollOffsetRatio = tab.ScrollOffsetRatio,
+                ZoomPercent = tab.ZoomPercent,
+                ZoomMode = tab.ZoomMode,
+                TotalPages = tab.TotalPages
+            });
+            UpdateReopenButtonVisibility();
+
+            if (ReferenceEquals(tab, _primaryTab)) PrimaryPdfPane.ClearDocument();
+            if (ReferenceEquals(tab, _secondaryTab)) SecondaryPdfPane.ClearDocument();
+
+            if (tab.DocumentHandle != IntPtr.Zero)
+            {
+                var handle = tab.DocumentHandle;
+                tab.DocumentHandle = IntPtr.Zero;
+                await _pdfium.CloseDocumentAsync(handle);
+            }
+
+            DeleteTabTempSnapshot(tab);
+
+            int idx = Tabs.IndexOf(tab);
+            Tabs.Remove(tab);
+
+            if (ReferenceEquals(tab, _secondaryTab))
+            {
+                _secondaryTab = null;
+                if (ReferenceEquals(_activePane, SecondaryPdfPane))
+                {
+                    _activePane = PrimaryPdfPane;
+                    PrimaryPdfPane.SetActiveBorder(isActive: true, _isSplitView);
+                    SecondaryPdfPane.SetActiveBorder(isActive: false, _isSplitView);
+                }
+            }
+
+            if (ReferenceEquals(tab, _primaryTab))
+            {
+                _primaryTab = Tabs.Count > 0 ? Tabs[Math.Clamp(idx, 0, Tabs.Count - 1)] : null;
+                nextPrimaryToActivate = _primaryTab;
+                if (_primaryTab is null)
+                {
+                    SidebarThumbnails.Clear();
+                    TocRootNodes.Clear();
+                    BookmarkItems.Clear();
+                    AnnotationItems.Clear();
+                    RefreshRecentPdfs();
+                    RefreshChapterFolders();
+                }
+            }
+        }
+        finally
         {
-            var handle = tab.DocumentHandle;
-            tab.DocumentHandle = IntPtr.Zero;
-            await _pdfium.CloseDocumentAsync(handle);
+            _tabLifecycleGate.Release();
         }
 
-        DeleteTabTempSnapshot(tab);
-
-        int idx = Tabs.IndexOf(tab);
-        Tabs.Remove(tab);
-
-        if (ReferenceEquals(tab, _secondaryTab))
+        if (nextPrimaryToActivate is not null)
         {
-            _secondaryTab = null;
-        }
-
-        if (ReferenceEquals(tab, _primaryTab))
-        {
-            _primaryTab = Tabs.Count > 0 ? Tabs[Math.Clamp(idx, 0, Tabs.Count - 1)] : null;
-            if (_primaryTab is not null)
-            {
-                await ActivateTabAsync(_primaryTab, PrimaryPdfPane);
-            }
-            else
-            {
-                SidebarThumbnails.Clear();
-                TocRootNodes.Clear();
-                BookmarkItems.Clear();
-                AnnotationItems.Clear();
-                RefreshRecentPdfs();
-                RefreshChapterFolders();
-            }
+            await ActivateTabAsync(nextPrimaryToActivate, PrimaryPdfPane);
         }
 
         RefreshSplitDocSelector();
@@ -738,21 +895,26 @@ public sealed partial class MainWindow : Window
     private void ScheduleSaveReadingStates()
     {
         _stateSaveCts?.Cancel();
-        _stateSaveCts?.Dispose();
         var cts = new CancellationTokenSource();
         _stateSaveCts = cts;
+        var token = cts.Token;
 
         _ = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(300, cts.Token).ConfigureAwait(false);
+                await Task.Delay(300, token).ConfigureAwait(false);
+                if (token.IsCancellationRequested) return;
                 if (_primaryTab is not null) PersistTabReadingState(_primaryTab);
                 if (_isSplitView && _secondaryTab is not null) PersistTabReadingState(_secondaryTab);
             }
             catch (OperationCanceledException)
             {
                 // Debounced
+            }
+            finally
+            {
+                cts.Dispose();
             }
         });
     }
@@ -994,48 +1156,55 @@ public sealed partial class MainWindow : Window
 
     private async void OnToggleSplitViewClick(object sender, RoutedEventArgs e)
     {
-        _isSplitView = !_isSplitView;
-        SplitViewBtn.Background = _isSplitView ? Theme.AccentSoftBrush : new SolidColorBrush(Colors.Transparent);
-        SplitViewBtn.BorderBrush = _isSplitView ? Theme.AccentBorderBrush : new SolidColorBrush(Colors.Transparent);
-        SplitViewBtn.BorderThickness = new Thickness(1);
-
-        if (_isSplitView)
+        try
         {
-            SplitDividerCol.Width = new GridLength(1);
-            SecondaryPdfCol.Width = new GridLength(1, GridUnitType.Star);
-            SplitDivider.Visibility = Visibility.Visible;
-            SecondarySplitContainer.Visibility = Visibility.Visible;
-            RefreshSplitDocSelector();
+            _isSplitView = !_isSplitView;
+            SplitViewBtn.Background = _isSplitView ? Theme.AccentSoftBrush : new SolidColorBrush(Colors.Transparent);
+            SplitViewBtn.BorderBrush = _isSplitView ? Theme.AccentBorderBrush : new SolidColorBrush(Colors.Transparent);
+            SplitViewBtn.BorderThickness = new Thickness(1);
 
-            if (_secondaryTab is null && Tabs.Count >= 2)
+            if (_isSplitView)
             {
-                var alt = Tabs.FirstOrDefault(t => !ReferenceEquals(t, _primaryTab));
-                if (alt is not null)
+                SplitDividerCol.Width = new GridLength(1);
+                SecondaryPdfCol.Width = new GridLength(1, GridUnitType.Star);
+                SplitDivider.Visibility = Visibility.Visible;
+                SecondarySplitContainer.Visibility = Visibility.Visible;
+                RefreshSplitDocSelector();
+
+                if (_secondaryTab is null && Tabs.Count >= 2)
                 {
-                    await ActivateTabAsync(alt, SecondaryPdfPane);
+                    var alt = Tabs.FirstOrDefault(t => !ReferenceEquals(t, _primaryTab));
+                    if (alt is not null)
+                    {
+                        await ActivateTabAsync(alt, SecondaryPdfPane);
+                    }
                 }
+                else if (_secondaryTab is not null)
+                {
+                    await ActivateTabAsync(_secondaryTab, SecondaryPdfPane);
+                }
+                SyncSplitPaneHeader();
             }
-            else if (_secondaryTab is not null)
+            else
             {
-                await ActivateTabAsync(_secondaryTab, SecondaryPdfPane);
+                SplitDividerCol.Width = new GridLength(0);
+                SecondaryPdfCol.Width = new GridLength(0);
+                SplitDivider.Visibility = Visibility.Collapsed;
+                SecondarySplitContainer.Visibility = Visibility.Collapsed;
+                SecondaryPdfPane.ClearDocument();
+                _secondaryTab = null;
+                SetActivePane(PrimaryPdfPane);
+                await HibernateInactiveTabsAsync();
             }
-            SyncSplitPaneHeader();
-        }
-        else
-        {
-            SplitDividerCol.Width = new GridLength(0);
-            SecondaryPdfCol.Width = new GridLength(0);
-            SplitDivider.Visibility = Visibility.Collapsed;
-            SecondarySplitContainer.Visibility = Visibility.Collapsed;
-            SecondaryPdfPane.ClearDocument();
-            _secondaryTab = null;
-            SetActivePane(PrimaryPdfPane);
-            await HibernateInactiveTabsAsync();
-        }
 
-        PrimaryPdfPane.SetActiveBorder(ReferenceEquals(_activePane, PrimaryPdfPane), _isSplitView);
-        SecondaryPdfPane.SetActiveBorder(ReferenceEquals(_activePane, SecondaryPdfPane), _isSplitView);
-        UpdateMemoryTelemetry(_ramGovernor.GetMemoryStats());
+            PrimaryPdfPane.SetActiveBorder(ReferenceEquals(_activePane, PrimaryPdfPane), _isSplitView);
+            SecondaryPdfPane.SetActiveBorder(ReferenceEquals(_activePane, SecondaryPdfPane), _isSplitView);
+            UpdateMemoryTelemetry(_ramGovernor.GetMemoryStats());
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Split view error: {ex.Message}";
+        }
     }
 
     private void RefreshSplitDocSelector()
@@ -1048,11 +1217,18 @@ public sealed partial class MainWindow : Window
 
     private async void OnSplitDocSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_suppressSplitSelection || !_isSplitView) return;
-        if (SplitDocSelector.SelectedItem is PdfTabSession selected && !ReferenceEquals(selected, _secondaryTab))
+        try
         {
-            await ActivateTabAsync(selected, SecondaryPdfPane);
-            SyncSplitPaneHeader();
+            if (_suppressSplitSelection || !_isSplitView) return;
+            if (SplitDocSelector.SelectedItem is PdfTabSession selected && !ReferenceEquals(selected, _secondaryTab))
+            {
+                await ActivateTabAsync(selected, SecondaryPdfPane);
+                SyncSplitPaneHeader();
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Could not switch split document: {ex.Message}";
         }
     }
 
@@ -1180,7 +1356,6 @@ public sealed partial class MainWindow : Window
     {
         var query = FindBox.Text?.Trim() ?? string.Empty;
         _searchCts?.Cancel();
-        _searchCts?.Dispose();
 
         if (string.IsNullOrEmpty(query) || _activePane.Session is not { DocumentHandle: not 0 } session)
         {
@@ -1190,19 +1365,25 @@ public sealed partial class MainWindow : Window
 
         var cts = new CancellationTokenSource();
         _searchCts = cts;
+        var token = cts.Token;
         var docHandle = session.DocumentHandle;
 
         _ = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(180, cts.Token).ConfigureAwait(false);
-                var matches = await _pdfium.SearchDocumentAsync(docHandle, query, cts.Token).ConfigureAwait(false);
-                if (cts.IsCancellationRequested) return;
+                await Task.Delay(180, token).ConfigureAwait(false);
+                var matches = await _pdfium.SearchDocumentAsync(docHandle, query, token).ConfigureAwait(false);
+                if (token.IsCancellationRequested) return;
 
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (cts.IsCancellationRequested) return;
+                    if (!ReferenceEquals(_searchCts, cts) ||
+                        _activePane.Session is null ||
+                        _activePane.Session.DocumentHandle != docHandle)
+                    {
+                        return;
+                    }
                     _searchMatches = matches;
                     _activeMatchIndex = matches.Count > 0 ? 0 : -1;
                     UpdateSearchUi();
@@ -1211,6 +1392,10 @@ public sealed partial class MainWindow : Window
             catch (OperationCanceledException)
             {
                 // Superseded
+            }
+            finally
+            {
+                cts.Dispose();
             }
         });
     }
@@ -1279,7 +1464,8 @@ public sealed partial class MainWindow : Window
             }
         }
 
-        bool inTextBox = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(Content.XamlRoot) is TextBox;
+        bool inTextBox = Content?.XamlRoot is { } xamlRoot &&
+            Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(xamlRoot) is TextBox;
 
         if (e.Key == VirtualKey.Delete && !inTextBox)
         {
@@ -1319,65 +1505,68 @@ public sealed partial class MainWindow : Window
                 e.Handled = true;
                 return;
             }
-            if (shift && e.Key == VirtualKey.S)
-            {
-                OnSaveCopyClick(this, new RoutedEventArgs());
-                e.Handled = true;
-                return;
-            }
-            if (e.Key == VirtualKey.S)
-            {
-                OnSaveClick(this, new RoutedEventArgs());
-                e.Handled = true;
-                return;
-            }
-            if (e.Key == VirtualKey.Z)
-            {
-                OnUndoClick(this, new RoutedEventArgs());
-                e.Handled = true;
-                return;
-            }
-            if (e.Key == VirtualKey.Y)
-            {
-                OnRedoClick(this, new RoutedEventArgs());
-                e.Handled = true;
-                return;
-            }
-            if (e.Key == VirtualKey.E)
-            {
-                OnToggleEditStripClick(this, new RoutedEventArgs());
-                e.Handled = true;
-                return;
-            }
             if (shift && e.Key == VirtualKey.F)
             {
                 OpenLibrarySearchModal();
                 e.Handled = true;
                 return;
             }
-            if (e.Key == VirtualKey.O)
+            if (!inTextBox)
             {
-                OnOpenPdfClick(this, new RoutedEventArgs());
-                e.Handled = true;
-                return;
-            }
-            if (e.Key == VirtualKey.W && _activePane.Session is { } activeTab)
-            {
-                _ = CloseTabAsync(activeTab);
-                e.Handled = true;
-                return;
-            }
-            if (e.Key == VirtualKey.F)
-            {
-                OpenFindBar();
-                e.Handled = true;
-                return;
-            }
-            if (e.Key == VirtualKey.B || e.Key == VirtualKey.D)
-            {
-                OnToggleBookmarkClick(this, new RoutedEventArgs());
-                e.Handled = true;
-                return;
+                if (shift && e.Key == VirtualKey.S)
+                {
+                    OnSaveCopyClick(this, new RoutedEventArgs());
+                    e.Handled = true;
+                    return;
+                }
+                if (e.Key == VirtualKey.S)
+                {
+                    OnSaveClick(this, new RoutedEventArgs());
+                    e.Handled = true;
+                    return;
+                }
+                if (!shift && e.Key == VirtualKey.Z)
+                {
+                    OnUndoClick(this, new RoutedEventArgs());
+                    e.Handled = true;
+                    return;
+                }
+                if (e.Key == VirtualKey.Y)
+                {
+                    OnRedoClick(this, new RoutedEventArgs());
+                    e.Handled = true;
+                    return;
+                }
+                if (e.Key == VirtualKey.E)
+                {
+                    OnToggleEditStripClick(this, new RoutedEventArgs());
+                    e.Handled = true;
+                    return;
+                }
+                if (e.Key == VirtualKey.O)
+                {
+                    OnOpenPdfClick(this, new RoutedEventArgs());
+                    e.Handled = true;
+                    return;
+                }
+                if (e.Key == VirtualKey.W && _activePane.Session is { } activeTab)
+                {
+                    _ = CloseTabAsync(activeTab);
+                    e.Handled = true;
+                    return;
+                }
+                if (e.Key == VirtualKey.F)
+                {
+                    OpenFindBar();
+                    e.Handled = true;
+                    return;
+                }
+                if (e.Key == VirtualKey.B || e.Key == VirtualKey.D)
+                {
+                    OnToggleBookmarkClick(this, new RoutedEventArgs());
+                    e.Handled = true;
+                    return;
+                }
             }
             if (e.Key == VirtualKey.Add || (int)e.Key == 187)
             {
@@ -1499,11 +1688,18 @@ public sealed partial class MainWindow : Window
 
     private async void OnTrimMemoryNowClick(object sender, RoutedEventArgs e)
     {
-        _ramGovernor.NotifyUserActivity();
-        double beforeMb = _ramGovernor.GetMemoryStats().PrivateWorkingSetMegabytes;
-        var after = await Task.Run(() => _ramGovernor.TrimMemory(evictThumbnailsFraction: 0.50));
-        UpdateMemoryTelemetry(after);
-        StatusText.Text = $"Memory trimmed: {beforeMb:0.1} MB → {after.PrivateWorkingSetMegabytes:0.1} MB Private Working Set";
+        try
+        {
+            _ramGovernor.NotifyUserActivity();
+            double beforeMb = _ramGovernor.GetMemoryStats().PrivateWorkingSetMegabytes;
+            var after = await Task.Run(() => _ramGovernor.TrimMemory(evictThumbnailsFraction: 0.50));
+            UpdateMemoryTelemetry(after);
+            StatusText.Text = $"Memory trimmed: {beforeMb:0.1} MB → {after.PrivateWorkingSetMegabytes:0.1} MB Private Working Set";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Memory trim failed: {ex.Message}";
+        }
     }
 
     private void OnRootPointerMoved(object sender, PointerRoutedEventArgs e) => _ramGovernor.NotifyUserActivity();
@@ -1557,17 +1753,31 @@ public sealed partial class MainWindow : Window
 
     private async void OnAppWindowClosingAsync(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if (_forceCloseConfirmed || _closingPromptOpen || !Tabs.Any(t => t.IsDirty))
+        if (_forceCloseConfirmed)
+        {
+            return;
+        }
+
+        if (_closingPromptOpen || _dialogOpen)
+        {
+            args.Cancel = true;
+            return;
+        }
+
+        if (!Tabs.Any(t => t.IsDirty))
         {
             return;
         }
 
         args.Cancel = true;
         _closingPromptOpen = true;
+        _dialogOpen = true;
 
         try
         {
             var dirtyTabs = Tabs.Where(t => t.IsDirty).ToList();
+            var toDiscard = new List<PdfTabSession>();
+
             foreach (var tab in dirtyTabs)
             {
                 var result = await PromptSaveDirtyTabAsync(tab);
@@ -1579,33 +1789,94 @@ public sealed partial class MainWindow : Window
                 }
                 else
                 {
-                    tab.IsDirty = false;
-                    DeleteTabTempSnapshot(tab);
+                    toDiscard.Add(tab);
                 }
+            }
+
+            foreach (var tab in toDiscard)
+            {
+                tab.IsDirty = false;
+                DeleteTabTempSnapshot(tab);
             }
 
             _forceCloseConfirmed = true;
             Close();
         }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Could not close window cleanly: {ex.Message}";
+        }
         finally
         {
+            _dialogOpen = false;
             _closingPromptOpen = false;
         }
     }
 
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
+        FlushPendingNotesSave();
+
         _autoHibernateTimer.Stop();
+        _autoHibernateTimer.Tick -= OnAutoHibernateTimerTick;
+
+        _ramGovernor.MemoryUpdated -= OnMemoryUpdated;
+        _ipcServer.MessageReceived -= OnIpcMessageReceived;
+        _pdfIndex.IndexUpdated -= OnPdfIndexUpdated;
+        _studyTimer.Tick -= OnStudyTimerTick;
+        _studyTimer.StateChanged -= OnStudyTimerStateChanged;
+        _studyTimer.PhaseCompleted -= OnStudyTimerPhaseCompleted;
+        Closed -= OnWindowClosed;
+
+        try
+        {
+            AppWindow.Changed -= OnAppWindowChanged;
+            AppWindow.Closing -= OnAppWindowClosingAsync;
+        }
+        catch
+        {
+            // AppWindow may already be torn down
+        }
+
+        _searchCts?.Cancel();
+        _librarySearchDebounceCts?.Cancel();
+        _stateSaveCts?.Cancel();
+        _notesSaveCts?.Cancel();
+
+        PrimaryPdfPane.ClearDocument();
+        SecondaryPdfPane.ClearDocument();
         _ipcServer.Dispose();
+
+        var handlesToClose = new List<IntPtr>();
         foreach (var tab in Tabs)
         {
             PersistTabReadingState(tab);
             if (tab.DocumentHandle != IntPtr.Zero)
             {
-                PdfiumNative.FPDF_CloseDocument(tab.DocumentHandle);
+                handlesToClose.Add(tab.DocumentHandle);
                 tab.DocumentHandle = IntPtr.Zero;
             }
             DeleteTabTempSnapshot(tab);
+        }
+
+        if (handlesToClose.Count > 0)
+        {
+            bool gateHeld = false;
+            try
+            {
+                gateHeld = PdfiumService.GlobalPdfGate.Wait(TimeSpan.FromSeconds(3));
+                foreach (var handle in handlesToClose)
+                {
+                    PdfiumNative.FPDF_CloseDocument(handle);
+                }
+            }
+            finally
+            {
+                if (gateHeld)
+                {
+                    PdfiumService.GlobalPdfGate.Release();
+                }
+            }
         }
     }
 
@@ -1865,19 +2136,44 @@ public sealed partial class MainWindow : Window
                     : $"{_activeTool} • {colorName}";
     }
 
-    private async void OnUndoClick(object sender, RoutedEventArgs e) => await _activePane.UndoLastAnnotationAsync();
-    private async void OnRedoClick(object sender, RoutedEventArgs e) => await _activePane.RedoLastAnnotationAsync();
+    private async void OnUndoClick(object sender, RoutedEventArgs e)
+    {
+        try { await _activePane.UndoLastAnnotationAsync(); }
+        catch (Exception ex) { StatusText.Text = $"Undo failed: {ex.Message}"; }
+    }
+
+    private async void OnRedoClick(object sender, RoutedEventArgs e)
+    {
+        try { await _activePane.RedoLastAnnotationAsync(); }
+        catch (Exception ex) { StatusText.Text = $"Redo failed: {ex.Message}"; }
+    }
 
     private async void OnClearPageInkClick(object sender, RoutedEventArgs e)
     {
-        int removed = await _activePane.ClearCurrentPageInkAsync();
-        StatusText.Text = removed > 0
-            ? $"🧹 Cleared {removed} ink annotation(s) on current page"
-            : "No ink strokes found on current page";
+        try
+        {
+            int removed = await _activePane.ClearCurrentPageInkAsync();
+            StatusText.Text = removed > 0
+                ? $"🧹 Cleared {removed} ink annotation(s) on current page"
+                : "No ink strokes found on current page";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Clear ink failed: {ex.Message}";
+        }
     }
 
-    private async void OnRotateCurrentCcwClick(object sender, RoutedEventArgs e) => await RotateCurrentPageAsync(-1);
-    private async void OnRotateCurrentCwClick(object sender, RoutedEventArgs e) => await RotateCurrentPageAsync(+1);
+    private async void OnRotateCurrentCcwClick(object sender, RoutedEventArgs e)
+    {
+        try { await RotateCurrentPageAsync(-1); }
+        catch (Exception ex) { StatusText.Text = $"Rotate failed: {ex.Message}"; }
+    }
+
+    private async void OnRotateCurrentCwClick(object sender, RoutedEventArgs e)
+    {
+        try { await RotateCurrentPageAsync(+1); }
+        catch (Exception ex) { StatusText.Text = $"Rotate failed: {ex.Message}"; }
+    }
 
     private async Task RotateCurrentPageAsync(int deltaQuarters)
     {
@@ -1893,22 +2189,38 @@ public sealed partial class MainWindow : Window
 
     private async void OnSaveClick(object sender, RoutedEventArgs e)
     {
-        if (_activePane.Session is { } session)
+        try
         {
-            await SaveDocumentAsync(session);
+            if (_activePane.Session is { } session)
+            {
+                await SaveDocumentAsync(session);
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Save failed: {ex.Message}";
         }
     }
 
     private async void OnSaveCopyClick(object sender, RoutedEventArgs e)
     {
-        if (_activePane.Session is { } session)
+        try
         {
-            await SaveDocumentCopyAsync(session);
+            if (_activePane.Session is { } session)
+            {
+                await SaveDocumentCopyAsync(session);
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Save Copy failed: {ex.Message}";
         }
     }
 
     private async Task<bool> SaveDocumentAsync(PdfTabSession tab)
     {
+        string? swapPath = null;
+        bool movedToTarget = false;
         try
         {
             if (tab.DocumentHandle == IntPtr.Zero)
@@ -1921,8 +2233,9 @@ public sealed partial class MainWindow : Window
                 tab.TotalPages = count;
             }
 
-            string targetPath = tab.FilePath;
-            string swapPath = $"{targetPath}.hydrogen.tmp";
+            string targetPath = Path.GetFullPath(tab.FilePath);
+            string targetDir = Path.GetDirectoryName(targetPath) ?? TempEditsDirectory;
+            swapPath = Path.Combine(targetDir, $".{Path.GetFileName(targetPath)}.{Guid.NewGuid():N}.tmp");
 
             int savedPage = tab.CurrentPageIndex;
             double savedScroll = tab.ScrollOffsetY;
@@ -1948,6 +2261,7 @@ public sealed partial class MainWindow : Window
                 try
                 {
                     File.Move(swapPath, targetPath, overwrite: true);
+                    movedToTarget = true;
                     moveErr = null;
                     break;
                 }
@@ -1958,7 +2272,10 @@ public sealed partial class MainWindow : Window
                 }
             }
 
-            if (moveErr is not null) throw moveErr;
+            if (moveErr is not null)
+            {
+                throw new IOException($"Could not replace \"{Path.GetFileName(targetPath)}\": {moveErr.Message}", moveErr);
+            }
 
             DeleteTabTempSnapshot(tab);
             tab.IsDirty = false;
@@ -1967,22 +2284,31 @@ public sealed partial class MainWindow : Window
             _pdfium.ClearThumbnailCache();
             _pdfIndex.EnqueueFile(targetPath, force: true);
 
-            var (reopenedHandle, pageCount, _, _) = await _pdfium.OpenDocumentAsync(targetPath);
-            tab.DocumentHandle = reopenedHandle;
-            tab.TotalPages = pageCount;
-            tab.CurrentPageIndex = Math.Clamp(savedPage, 0, Math.Max(0, pageCount - 1));
-            tab.ScrollOffsetY = savedScroll;
-            tab.ScrollOffsetRatio = savedRatio;
-            tab.ZoomPercent = savedZoom;
-            tab.ZoomMode = savedZoomMode;
-            tab.IsSleeping = false;
-
-            if (boundPrimary) await PrimaryPdfPane.LoadSessionAsync(tab, _settings.ReadingMode);
-            if (boundSecondary) await SecondaryPdfPane.LoadSessionAsync(tab, _settings.ReadingMode);
-            if (ReferenceEquals(tab, _activePane.Session))
+            try
             {
-                await RefreshSidebarForSessionAsync(tab);
-                SyncToolbarFromActivePane();
+                var (reopenedHandle, pageCount, _, _) = await _pdfium.OpenDocumentAsync(targetPath);
+                tab.DocumentHandle = reopenedHandle;
+                tab.TotalPages = pageCount;
+                tab.CurrentPageIndex = Math.Clamp(savedPage, 0, Math.Max(0, pageCount - 1));
+                tab.ScrollOffsetY = savedScroll;
+                tab.ScrollOffsetRatio = savedRatio;
+                tab.ZoomPercent = savedZoom;
+                tab.ZoomMode = savedZoomMode;
+                tab.IsSleeping = false;
+
+                if (boundPrimary) await PrimaryPdfPane.LoadSessionAsync(tab, _settings.ReadingMode);
+                if (boundSecondary) await SecondaryPdfPane.LoadSessionAsync(tab, _settings.ReadingMode);
+                if (ReferenceEquals(tab, _activePane.Session))
+                {
+                    await RefreshSidebarForSessionAsync(tab);
+                    SyncToolbarFromActivePane();
+                }
+            }
+            catch (Exception reopenEx)
+            {
+                tab.IsSleeping = true;
+                StatusText.Text = $"Saved {Path.GetFileName(targetPath)}, but reopening failed: {reopenEx.Message}";
+                return true;
             }
 
             StatusText.Text = $"Saved {Path.GetFileName(targetPath)} safely";
@@ -1990,8 +2316,17 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            StatusText.Text = $"Save failed: {ex.Message}";
-            return false;
+            StatusText.Text = movedToTarget
+                ? $"Saved, but post-save update failed: {ex.Message}"
+                : $"Save failed: {ex.Message}";
+            return movedToTarget;
+        }
+        finally
+        {
+            if (!movedToTarget && swapPath is not null)
+            {
+                try { if (File.Exists(swapPath)) File.Delete(swapPath); } catch { }
+            }
         }
     }
 
@@ -2021,7 +2356,14 @@ public sealed partial class MainWindow : Window
             var destFile = await picker.PickSaveFileAsync();
             if (destFile is null) return;
 
-            await _pdfium.SaveDocumentToFileAsync(tab.DocumentHandle, destFile.Path);
+            string destFull = Path.GetFullPath(destFile.Path);
+            if (Tabs.Any(t => string.Equals(Path.GetFullPath(t.FilePath), destFull, StringComparison.OrdinalIgnoreCase)))
+            {
+                StatusText.Text = "Cannot overwrite a currently open PDF tab with Save Copy. Use Ctrl+S or pick a different filename.";
+                return;
+            }
+
+            await _pdfium.SaveDocumentToFileAsync(tab.DocumentHandle, destFull);
             StatusText.Text = $"💾 FPDF_SaveCopy exported \"{destFile.Name}\"";
         }
         catch (Exception ex)
@@ -2090,40 +2432,59 @@ public sealed partial class MainWindow : Window
     {
         DispatcherQueue.TryEnqueue(async () =>
         {
-            switch (msg.Action)
+            try
             {
-                case IpcBridgeService.ActionOpenPdfs:
-                    if (msg.Paths.Length > 0)
-                    {
-                        await OpenPdfFilesAsync(msg.Paths, msg.TargetPageIndex, msg.SearchQuery);
-                        StatusText.Text = $"Opened {msg.Paths.Length} PDF(s) via Hydrogen handoff";
-                    }
-                    BringWindowToFront();
-                    break;
+                switch (msg.Action)
+                {
+                    case IpcBridgeService.ActionOpenPdfs:
+                        if (msg.Paths is { Length: > 0 })
+                        {
+                            var safePaths = msg.Paths
+                                .Where(p => !string.IsNullOrWhiteSpace(p) &&
+                                            !p.StartsWith(@"\\", StringComparison.Ordinal) &&
+                                            p.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+                                .ToArray();
+                            if (safePaths.Length > 0)
+                            {
+                                await OpenPdfFilesAsync(safePaths, msg.TargetPageIndex, msg.SearchQuery);
+                                StatusText.Text = $"Opened {safePaths.Length} PDF(s) via Hydrogen handoff";
+                            }
+                        }
+                        BringWindowToFront();
+                        break;
 
-                case IpcBridgeService.ActionFocusWindow:
-                    BringWindowToFront();
-                    break;
+                    case IpcBridgeService.ActionFocusWindow:
+                        BringWindowToFront();
+                        break;
 
-                case IpcBridgeService.ActionThemeChanged:
-                    bool changed = false;
-                    if (!string.IsNullOrWhiteSpace(msg.Theme) && Enum.TryParse<AppTheme>(msg.Theme, out var t))
-                    {
-                        _settings.Theme = t;
-                        _prefs.ThemeId = ThemeState.MapAppThemeToThemeId(t);
-                        changed = true;
-                    }
-                    if (!string.IsNullOrWhiteSpace(msg.Backdrop) && Enum.TryParse<BackdropMode>(msg.Backdrop, out var b))
-                    {
-                        _settings.Backdrop = b;
-                        _prefs.BackdropMaterial = ThemeState.MapBackdropToMaterial(b);
-                        changed = true;
-                    }
-                    if (changed)
-                    {
-                        ApplyThemeAndBackdrop();
-                    }
-                    break;
+                    case IpcBridgeService.ActionThemeChanged:
+                        bool changed = false;
+                        if (!string.IsNullOrWhiteSpace(msg.Theme) &&
+                            Enum.TryParse<AppTheme>(msg.Theme, out var t) &&
+                            Enum.IsDefined(t))
+                        {
+                            _settings.Theme = t;
+                            _prefs.ThemeId = ThemeState.MapAppThemeToThemeId(t);
+                            changed = true;
+                        }
+                        if (!string.IsNullOrWhiteSpace(msg.Backdrop) &&
+                            Enum.TryParse<BackdropMode>(msg.Backdrop, out var b) &&
+                            Enum.IsDefined(b))
+                        {
+                            _settings.Backdrop = b;
+                            _prefs.BackdropMaterial = ThemeState.MapBackdropToMaterial(b);
+                            changed = true;
+                        }
+                        if (changed)
+                        {
+                            ApplyThemeAndBackdrop();
+                        }
+                        break;
+                }
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = $"IPC action failed: {ex.Message}";
             }
         });
     }
@@ -2178,14 +2539,21 @@ public sealed partial class MainWindow : Window
 
     private async void OnRevealInHydrogenClick(object sender, RoutedEventArgs e)
     {
-        if (_activePane.Session is { } session)
+        try
         {
-            await RevealTabInHydrogenAsync(session);
+            if (_activePane.Session is { } session)
+            {
+                await RevealTabInHydrogenAsync(session);
+            }
+            else
+            {
+                var (_, msg) = await IpcBridgeService.RevealInHydrogenAsync(_database.DefaultStudyVaultRoot);
+                StatusText.Text = msg;
+            }
         }
-        else
+        catch (Exception ex)
         {
-            var (_, msg) = await IpcBridgeService.RevealInHydrogenAsync(_database.DefaultStudyVaultRoot);
-            StatusText.Text = msg;
+            StatusText.Text = $"Reveal in Hydrogen failed: {ex.Message}";
         }
     }
 

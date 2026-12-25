@@ -1608,7 +1608,9 @@ dotnet build UraniumDocs/UraniumDocs.csproj -c Release -p:Platform=x64</code></p
           btn.textContent = 'Copied!';
           setTimeout(() => btn.textContent = orig, 1400);
         } catch (e) {
+          const orig = btn.textContent;
           btn.textContent = 'Select manually';
+          setTimeout(() => btn.textContent = orig, 2000);
         }
       });
     });

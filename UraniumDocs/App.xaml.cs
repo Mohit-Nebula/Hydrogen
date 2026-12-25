@@ -160,6 +160,8 @@ public partial class App : Application
         catch (Exception ex)
         {
             LogFatalException("OnLaunched", ex);
+            _singleInstanceMutex?.Dispose();
+            _singleInstanceMutex = null;
             throw;
         }
     }

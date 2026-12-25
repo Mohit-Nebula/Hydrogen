@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' https://localimg.hydrogen data: blob:; media-src 'self' https://localimg.hydrogen blob:; font-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';" />
   <title>Hydrogen — Study File Organizer</title>
 
   <!-- Local Offline Stylesheets & Icons -->
@@ -1204,9 +1205,35 @@
     .hover\:text-rose-500:hover { color: #f43f5e; }
     .hover\:bg-black\/70:hover { background-color: rgba(0, 0, 0, 0.7); }
     .hover\:bg-blue-500\/10:hover { background-color: rgba(59, 130, 246, 0.1); }
-    @media (min-width: 640px) { .sm\:inline-flex { display: inline-flex; } .sm\:grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    @media (min-width: 640px) { .sm\:inline-flex { display: inline-flex; } .sm\:grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } .sm\:grid-cols-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
     @media (min-width: 768px) { .md\:inline-flex { display: inline-flex; } }
     @media (min-width: 1280px) { .xl\:inline-flex { display: inline-flex; } }
+    /* Missing utility classes from purged Tailwind v3.4.17 bundle */
+    .bg-white { background-color: #ffffff; }
+    .bg-black { background-color: #000000; }
+    .bg-red-500\/15 { background-color: rgba(239, 68, 68, 0.15); }
+    .bg-red-500\/20 { background-color: rgba(239, 68, 68, 0.2); }
+    .hover\:bg-red-500\/30:hover { background-color: rgba(239, 68, 68, 0.3); }
+    .text-red-400 { color: #f87171; }
+    .border-red-500\/30 { border-color: rgba(239, 68, 68, 0.3); }
+    .bg-amber-500\/20 { background-color: rgba(245, 158, 11, 0.2); }
+    .border-amber-500\/30 { border-color: rgba(245, 158, 11, 0.3); }
+    .bg-blue-500\/15 { background-color: rgba(59, 130, 246, 0.15); }
+    .border-blue-500\/25 { border-color: rgba(59, 130, 246, 0.25); }
+    .hover\:bg-blue-500\/25:hover { background-color: rgba(59, 130, 246, 0.25); }
+    .bg-emerald-500\/15 { background-color: rgba(16, 185, 129, 0.15); }
+    .text-emerald-300 { color: #6ee7b7; }
+    .max-h-48 { max-height: 12rem; }
+    .max-h-56 { max-height: 14rem; }
+    .object-contain { object-fit: contain; }
+    .opacity-80 { opacity: 0.8; }
+    .hover\:border-blue-400:hover { border-color: #60a5fa; }
+    .hover\:text-blue-400:hover { color: #60a5fa; }
+    .space-y-1 > :not([hidden]) ~ :not([hidden]) { margin-top: 0.25rem; }
+    .text-\[11\.5px\] { font-size: 11.5px; line-height: 1.4; }
+    .group:hover .group-hover\:scale-105 { transform: scale(1.05); }
+    @keyframes h2-spin { to { transform: rotate(360deg); } }
+    .animate-spin { animation: h2-spin 1s linear infinite; }
 
     /* Respect .hidden even when combined with custom display classes */
     .h2-toolbar-btn.hidden,
@@ -1591,7 +1618,7 @@
 
               <label id="upload-photo-btn" class="hidden h2-toolbar-btn cursor-pointer" style="padding: 3px 9px; font-size: 11px;">
                 <i data-lucide="plus" class="w-3 h-3 text-blue-400"></i> Add Photos
-                <input type="file" accept="image/*" multiple class="hidden" onchange="handleFilesIncoming(this.files, 'f-photos')" />
+                <input type="file" accept="image/*" multiple class="hidden" onchange="handleFilesIncoming(this.files, 'f-photos'); this.value='';" />
               </label>
 
               <button id="trash-empty-btn" onclick="emptyTrash()" class="hidden h2-toolbar-btn text-rose-400" style="padding: 3px 9px; font-size: 11px;">
@@ -1786,7 +1813,7 @@
         <button onclick="openNewFolderModal('thispc')" class="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1"><i data-lucide="folder-plus" class="w-3.5 h-3.5"></i> New Folder</button>
         <label class="px-2.5 py-1 rounded-lg glass-card text-xs font-semibold text-main cursor-pointer flex items-center gap-1">
           <i data-lucide="upload" class="w-3.5 h-3.5 text-blue-400"></i> Upload
-          <input type="file" multiple class="hidden" onchange="handleFilesIncoming(this.files, state.pcFolderId || 'f-inbox')" />
+          <input type="file" multiple class="hidden" onchange="handleFilesIncoming(this.files, state.pcFolderId || 'f-inbox'); this.value='';" />
         </label>
       </div>
     </div>
@@ -2104,7 +2131,12 @@
 
     if (IS_NATIVE_HOST) {
       window.chrome.webview.addEventListener('message', (event) => {
-        const msg = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+        let msg;
+        try {
+          msg = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+        } catch {
+          return;
+        }
         if (!msg) return;
 
         if (msg.id && _pendingRpc.has(msg.id)) {
@@ -2122,7 +2154,7 @@
           if (msg.data.counts) {
             state.counts = msg.data.counts;
             renderSidebar();
-            lucide.createIcons();
+            if (window.lucide) lucide.createIcons();
           }
           if (msg.data.battery) state.batteryStats = msg.data.battery;
         } else if (msg.event === 'windowState' && msg.data) {
@@ -2347,8 +2379,32 @@
         state.scratchpad = state.scratchpad.replace('• Hydrogen 2.0 ', '• Hydrogen ');
       }
       if (!Array.isArray(state.customQuickAccessFolders)) state.customQuickAccessFolders = [];
+      else {
+        state.customQuickAccessFolders = state.customQuickAccessFolders.filter(f => f && typeof f === 'object' && typeof f.path === 'string').map(f => ({
+          ...f,
+          icon: /^[a-z0-9-]+$/i.test(String(f.icon || '')) ? String(f.icon) : 'folder',
+          iconColor: /^#[0-9a-f]{3,8}$/i.test(String(f.iconColor || '')) ? String(f.iconColor) : '#60a5fa'
+        }));
+      }
       if (!Array.isArray(state.excludedFolders)) state.excludedFolders = [];
       if (!Array.isArray(state.pinnedFiles)) state.pinnedFiles = [];
+      else {
+        state.pinnedFiles = state.pinnedFiles.map(f => {
+          if (!f || typeof f !== 'object') return null;
+          const img = typeof f.imgUrl === 'string' && /^(https:\/\/localimg\.hydrogen\/|blob:|data:image\/)/i.test(f.imgUrl) ? f.imgUrl : null;
+          return { ...f, imgUrl: img };
+        }).filter(Boolean);
+      }
+      const clampNum = (v, min, max, fallback) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+      };
+      state.glassBlur = clampNum(state.glassBlur, 0, 40, 20);
+      state.surfaceOpacity = clampNum(state.surfaceOpacity, 20, 100, 62);
+      state.blueGlow = clampNum(state.blueGlow, 0, 100, 55);
+      state.fontScale = clampNum(state.fontScale, 80, 140, 100);
+      state.thumbSize = clampNum(state.thumbSize, 100, 320, 172);
+      state.sidebarWidth = clampNum(state.sidebarWidth, 180, 420, SIDEBAR_DEFAULT_WIDTH);
       if (![3, 4, 6].includes(Number(state.gridCols))) state.gridCols = 3;
       else state.gridCols = Number(state.gridCols);
       if (!IS_NATIVE_HOST && Array.isArray(s.watcherRules) && s.watcherRules.length) {
@@ -2536,7 +2592,7 @@
         pill.style.top = `${e.clientY - 14}px`;
       });
 
-      window.addEventListener('mouseup', () => {
+      function finishResize() {
         if (!state.isResizingSidebar) return;
         state.isResizingSidebar = false;
         resizer.classList.remove('resizing');
@@ -2549,7 +2605,10 @@
         } else {
           setSidebarWidth(liveW);
         }
-      });
+      }
+
+      window.addEventListener('mouseup', finishResize);
+      window.addEventListener('blur', finishResize);
 
       resizer.addEventListener('dblclick', (e) => { e.stopPropagation(); setSidebarWidth(SIDEBAR_DEFAULT_WIDTH); });
       window.addEventListener('resize', applySidebarLayout);
@@ -3366,7 +3425,7 @@
                       </div>
                       <p class="text-[11px] text-sub truncate" title="${escapeHtml(p.executablePath)}">${escapeHtml(p.reason)}</p>
                     </div>
-                    ${p.canTerminate ? `<button onclick="terminateBackgroundApp(${p.pid}, '${escapeHtml(p.name).replace(/'/g, "\\'")}')" class="px-2.5 py-1 rounded-lg bg-red-500/15 hover:bg-red-500/30 text-red-400 text-[11px] font-semibold shrink-0">End</button>` : ''}
+                    ${p.canTerminate ? `<button onclick="terminateBackgroundApp(${Number(p.pid)})" class="px-2.5 py-1 rounded-lg bg-red-500/15 hover:bg-red-500/30 text-red-400 text-[11px] font-semibold shrink-0">End</button>` : ''}
                   </div>`;
               }).join('')
             : `<div class="text-[11px] text-emerald-400 py-3 text-center">No suspicious or heavy background apps detected.</div>`);
@@ -3522,6 +3581,7 @@
       b.addEventListener('mousedown', (e) => { if (e.target.closest('button') || state.pcMaximized) return; d = true; ox = e.clientX - w.offsetLeft; oy = e.clientY - w.offsetTop; });
       window.addEventListener('mousemove', (e) => { if (!d) return; w.style.left = `${Math.max(0, e.clientX - ox)}px`; w.style.top = `${Math.max(0, e.clientY - oy)}px`; });
       window.addEventListener('mouseup', () => d = false);
+      window.addEventListener('blur', () => d = false);
     })();
 
     // =========================================================================
@@ -3639,9 +3699,19 @@
       return state.items.filter(i => !i.trashed && i.isFolder && i.pinned);
     }
 
-    function makeSidebarDropAttrs(targetPathKey, targetLabel) {
+    function makeSidebarDropAttrs(targetPathKey) {
       if (!targetPathKey) return '';
-      return `ondragover="onSidebarDragOver(event)" ondragenter="onSidebarDragEnter(event)" ondragleave="onSidebarDragLeave(event)" ondrop="onSidebarDrop(event, '${targetPathKey}', '${escapeHtml(targetLabel)}')"`;
+      return `ondragover="onSidebarDragOver(event)" ondragenter="onSidebarDragEnter(event)" ondragleave="onSidebarDragLeave(event)" ondrop="onSidebarDrop(event, '${targetPathKey}')"`;
+    }
+
+    function safeIconName(icon, fallback = 'folder') {
+      const s = String(icon || '');
+      return /^[a-z0-9-]+$/i.test(s) ? s : fallback;
+    }
+
+    function safeCssColor(color, fallback = '#60a5fa') {
+      const s = String(color || '');
+      return /^#[0-9a-f]{3,8}$/i.test(s) ? s : fallback;
     }
 
     function renderSidebar() {
@@ -3663,7 +3733,7 @@
         for (const cf of (state.customQuickAccessFolders || [])) {
           if (!cf || !cf.path) continue;
           qaItems.push({
-            kind: 'custom-folder', path: cf.path, label: cf.name || cf.path, icon: cf.icon || 'folder', iconColor: '#2563eb',
+            kind: 'custom-folder', path: cf.path, label: cf.name || cf.path, icon: safeIconName(cf.icon, 'folder'), iconColor: safeCssColor(cf.iconColor, '#2563eb'),
             active: state.currentFolderId && state.currentFolderId.toLowerCase() === cf.path.toLowerCase(),
             dropPath: cf.path
           });
@@ -3682,9 +3752,9 @@
           if (it.kind === 'custom-folder') {
             const k = domKey(it.path);
             return `
-              <div onclick="openFolderByKey('${k}')" ${makeSidebarDropAttrs(dropKey, it.label)} class="group h2-sidebar-item ${it.active ? 'is-active' : ''}" title="${escapeHtml(it.path)}">
+              <div onclick="openFolderByKey('${k}')" ${makeSidebarDropAttrs(dropKey)} class="group h2-sidebar-item ${it.active ? 'is-active' : ''}" title="${escapeHtml(it.path)}">
                 <span class="flex items-center gap-2.5 min-w-0">
-                  <i data-lucide="${it.icon}" class="w-4 h-4 shrink-0" style="color:${it.iconColor};"></i>
+                  <i data-lucide="${safeIconName(it.icon)}" class="w-4 h-4 shrink-0" style="color:${safeCssColor(it.iconColor)};"></i>
                   <span class="truncate">${escapeHtml(it.label)}</span>
                 </span>
                 <button onclick="event.stopPropagation(); removeCustomQuickAccessFolderByKey('${k}')" class="p-1 rounded-md text-dim hover:text-rose-500 opacity-0 group-hover:opacity-100 transition-opacity shrink-0" title="Remove from Quick Access">
@@ -3695,9 +3765,9 @@
           }
           const clickAttr = it.kind === 'nav' ? `onclick="navigateToNav('${it.nav}')"` : `onclick="openFolderByKey('${domKey(it.path)}')"`;
           return `
-            <button ${clickAttr} ${makeSidebarDropAttrs(dropKey, it.label)} class="h2-sidebar-item ${it.active ? 'is-active' : ''}">
+            <button ${clickAttr} ${makeSidebarDropAttrs(dropKey)} class="h2-sidebar-item ${it.active ? 'is-active' : ''}">
               <span class="flex items-center gap-2.5 min-w-0">
-                <i data-lucide="${it.icon}" class="w-4 h-4 shrink-0" style="color:${it.iconColor};"></i>
+                <i data-lucide="${safeIconName(it.icon)}" class="w-4 h-4 shrink-0" style="color:${safeCssColor(it.iconColor)};"></i>
                 <span class="truncate">${escapeHtml(it.label)}</span>
               </span>
             </button>
@@ -3717,9 +3787,9 @@
           const k = domKey(p.id);
           const isAct = state.currentFolderId && state.currentFolderId.toLowerCase() === (p.path || p.id).toLowerCase();
           return `
-            <div onclick="openFolderByKey('${k}')" oncontextmenu="openPinnedContextMenu(event,'${k}')" ${makeSidebarDropAttrs(k, p.name)} class="group h2-sidebar-item ${isAct ? 'is-active' : ''}">
+            <div onclick="openFolderByKey('${k}')" oncontextmenu="openPinnedContextMenu(event,'${k}')" ${makeSidebarDropAttrs(k)} class="group h2-sidebar-item ${isAct ? 'is-active' : ''}">
               <span class="flex items-center gap-2.5 min-w-0">
-                <i data-lucide="${p.icon || 'folder'}" class="w-4 h-4 shrink-0" style="color:#f59e0b;"></i>
+                <i data-lucide="${safeIconName(p.icon, 'folder')}" class="w-4 h-4 shrink-0" style="color:#f59e0b;"></i>
                 <span class="truncate">${escapeHtml(p.name)}</span>
               </span>
               <button onclick="event.stopPropagation(); unpinFolderByKey('${k}')" class="p-1 rounded-md text-dim hover:text-rose-500 opacity-60 group-hover:opacity-100 transition-opacity shrink-0" title="Unpin">
@@ -3916,7 +3986,7 @@
           { nav: 'photos', title: 'Photos', count: state.counts.photos || 0, icon: 'image', grad: 'linear-gradient(135deg,#0ea5e9,#2563eb)', sub: 'All laptop images' },
           { nav: 'screenshots', title: 'Screenshots', count: state.counts.screenshots || 0, icon: 'aperture', grad: 'linear-gradient(135deg,#8b5cf6,#ec4899)', sub: 'Quick captures' },
           { nav: 'inbox', title: 'Downloads', count: state.counts.inbox || 0, icon: 'download', grad: 'linear-gradient(135deg,#10b981,#14b8a6)', sub: 'Recent downloads' },
-          { nav: 'thispc', title: 'This PC', count: (DRIVES || []).length || 3, icon: 'monitor', grad: 'linear-gradient(135deg,#f59e0b,#ea580c)', sub: 'Local drives' }
+          { nav: 'thispc', title: 'This PC', count: (DRIVES || []).length, icon: 'monitor', grad: 'linear-gradient(135deg,#f59e0b,#ea580c)', sub: 'Local drives' }
         ];
         quickEl.innerHTML = quickTiles.map(qt => `
           <button type="button" onclick="navigateToNav('${qt.nav}')" class="glass-card rounded-2xl p-3 flex items-center gap-3 text-left group">
@@ -4343,10 +4413,11 @@
     function onSidebarDragOver(e) { if (!_draggedPaths.length) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }
     function onSidebarDragEnter(e) { if (!_draggedPaths.length) return; e.preventDefault(); e.currentTarget.classList.add('drop-target-active'); }
     function onSidebarDragLeave(e) { e.currentTarget.classList.remove('drop-target-active'); }
-    async function onSidebarDrop(e, targetKey, targetLabel) {
+    async function onSidebarDrop(e, targetKey) {
       e.preventDefault(); e.stopPropagation();
       e.currentTarget.classList.remove('drop-target-active');
       const destPath = fromDomKey(targetKey);
+      const targetLabel = (destPath ? (destPath.split(/[\\/]/).filter(Boolean).pop() || destPath) : 'folder');
       let paths = _draggedPaths;
       if (!paths.length) { try { paths = JSON.parse(e.dataTransfer.getData('text/plain') || '[]'); } catch {} }
       _draggedPaths = [];
@@ -4600,8 +4671,10 @@
     // =========================================================================
     // NAVIGATION, SEARCH, SUBFOLDERS, EXPLORER BUTTON
     // =========================================================================
+    let _dirLoadSeq = 0;
     async function loadDirectoryView(nav, folderId, forceRefresh = false, skipCounts = false) {
       if (!IS_NATIVE_HOST) return;
+      const reqSeq = ++_dirLoadSeq;
       try {
         const res = await hostCall('fs.list', {
           path: folderId || null,
@@ -4612,6 +4685,7 @@
           forceRefresh: !!forceRefresh,
           skipCounts: !!skipCounts
         });
+        if (reqSeq !== _dirLoadSeq) return;
         state.items = res.items || [];
         state.breadcrumbs = res.breadcrumbs || [];
         state.currentPathDisplay = res.currentPath || '';
@@ -4629,6 +4703,7 @@
           }
         }
       } catch (e) {
+        if (reqSeq !== _dirLoadSeq) return;
         state.items = [];
         state.availableSubfolders = [];
         showToast(`Could not load folder: ${e.message}`, 'danger');
@@ -4646,6 +4721,12 @@
       renderAll();
     }
 
+    function clearSearchInputState() {
+      state.searchQuery = '';
+      const searchEl = document.getElementById('search-input');
+      if (searchEl) searchEl.value = '';
+    }
+
     async function navigateToNav(id, push = true) {
       closeSubfoldersPopover();
       state.subfoldersSearch = '';
@@ -4655,9 +4736,7 @@
       state.currentFolderId = null;
       state.inspectedId = null;
       state.page = 1;
-      state.searchQuery = '';
-      const searchEl = document.getElementById('search-input');
-      if (searchEl) searchEl.value = '';
+      clearSearchInputState();
       state.selectedIds.clear();
       if (push) {
         state.history = state.history.slice(0, state.historyIdx + 1);
@@ -4680,6 +4759,7 @@
       state.lastRealFolderPath = id;
       state.inspectedId = null;
       state.page = 1;
+      clearSearchInputState();
       state.selectedIds.clear();
       if (push) {
         state.history = state.history.slice(0, state.historyIdx + 1);
@@ -4711,6 +4791,11 @@
       if (state.historyIdx > 0) {
         state.historyIdx--;
         const entry = state.history[state.historyIdx];
+        closeSubfoldersPopover();
+        clearSearchInputState();
+        state.showPathBar = false;
+        state.activePathBarPath = '';
+        state.selectedIds.clear();
         state.activeNav = entry.nav || 'home';
         state.currentFolderId = entry.folderId ?? null;
         state.page = 1;
@@ -4723,6 +4808,11 @@
       if (state.historyIdx < state.history.length - 1) {
         state.historyIdx++;
         const entry = state.history[state.historyIdx];
+        closeSubfoldersPopover();
+        clearSearchInputState();
+        state.showPathBar = false;
+        state.activePathBarPath = '';
+        state.selectedIds.clear();
         state.activeNav = entry.nav || 'home';
         state.currentFolderId = entry.folderId ?? null;
         state.page = 1;
@@ -4968,10 +5058,15 @@
       state.pendingDeleteIds = null;
       closeModal('confirm-delete-modal');
       await performDeleteIds(ids);
-      clearSelection();
+      ids.forEach(id => state.selectedIds.delete(id));
     }
 
     async function performDeleteIds(ids) {
+      const pvIdBefore = state.pvOpenId;
+      const pvListBefore = pvIdBefore ? getAllPhotos() : [];
+      const pvIdxBefore = pvIdBefore ? pvListBefore.findIndex(p => p.id === pvIdBefore) : -1;
+      const deletedSet = new Set();
+
       for (const id of ids) {
         const i = findItem(id) || state.pinnedFolders.find(p => p.id === id);
         if (!i) continue;
@@ -4980,6 +5075,7 @@
           try {
             const res = await hostCall('fs.delete', { path: i.path || i.id, permanent: isTrash });
             if (res?.ok) {
+              deletedSet.add(id);
               if (res.pinnedFolders) state.pinnedFolders = res.pinnedFolders;
               if (res.counts) state.counts = res.counts;
               if (state.inspectedId === id) state.inspectedId = null;
@@ -4987,11 +5083,22 @@
             } else { showToast(`Could not delete "${i.name}"`, 'danger'); }
           } catch (e) { showToast(`Delete failed: ${e.message}`, 'danger'); }
         } else {
+          deletedSet.add(id);
           if (i.trashed) state.items = state.items.filter(x => x.id !== id);
           else i.trashed = true;
         }
       }
       await refreshCurrentViews();
+
+      if (pvIdBefore && deletedSet.has(pvIdBefore)) {
+        const remaining = getAllPhotos();
+        if (remaining.length) {
+          state.pvOpenId = remaining[Math.min(Math.max(0, pvIdxBefore), remaining.length - 1)].id;
+          renderPhotoViewer();
+        } else {
+          closePhotoViewer();
+        }
+      }
     }
 
     async function restoreItem(id) {
@@ -5024,16 +5131,18 @@
 
     async function confirmRename() {
       const v = document.getElementById('rename-input').value.trim();
-      const id = state.renamingId; closeModal('rename-modal');
-      if (!v || !id) return;
+      const id = state.renamingId;
+      if (!v || !id) { closeModal('rename-modal'); return; }
       if (IS_NATIVE_HOST) {
         try {
           const res = await hostCall('fs.rename', { path: id, newName: v });
           if (state.inspectedId === id) state.inspectedId = res.newPath;
+          closeModal('rename-modal');
           showToast(`Renamed to "${res.name}"`, 'success'); await refreshCurrentViews();
         } catch (e) { showToast(`Rename failed: ${e.message}`, 'danger'); }
         return;
       }
+      closeModal('rename-modal');
       const i = state.items.find(x => x.id === id); if (i) { i.name = v; renderAll(); }
     }
 
@@ -5081,11 +5190,14 @@
       renderQuickLookPdfView();
     }
 
+    let _quickLookSeq = 0;
     async function openQuickLook(id) {
       const i = findItem(id);
       if (!i || i.isFolder) return;
       if (i.type === 'media') { openPhotoViewer(id); return; }
 
+      const reqSeq = ++_quickLookSeq;
+      const qlModal = document.getElementById('quicklook-modal');
       _qlPdfState = null;
       document.getElementById('ql-title').textContent = i.name;
       document.getElementById('ql-badge').textContent = i.ext || 'FILE';
@@ -5094,9 +5206,10 @@
       if (IS_NATIVE_HOST) {
         const k = domKey(i.id);
         body.innerHTML = `<p class="text-xs text-sub py-6 text-center">Loading preview...</p>`;
-        document.getElementById('quicklook-modal').classList.remove('hidden');
+        qlModal.classList.remove('hidden');
         try {
           const res = await hostCall('fs.readPreview', { path: i.path });
+          if (reqSeq !== _quickLookSeq || qlModal.classList.contains('hidden')) return;
           const openBtnLabel = (res.kind === 'pdf' || i.type === 'pdf' || (i.ext || '').toUpperCase() === 'PDF')
             ? 'Open in Uranium Docs / PDF Viewer'
             : 'Open in Default App';
@@ -5280,6 +5393,8 @@
       });
     }
 
+    const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+
     async function handleFilesIncoming(fileList, explicitDest = null) {
       const files = Array.from(fileList || []); if (!files.length) return;
       if (IS_NATIVE_HOST) {
@@ -5289,6 +5404,10 @@
         else if (!destDir) destDir = state.currentFolderId || (state.activeNav === 'screenshots' ? state.paths.screenshots : state.activeNav === 'photos' ? state.paths.pictures : state.paths.downloads);
         for (const f of files) {
           try {
+            if ((f.size || 0) > MAX_UPLOAD_BYTES) {
+              showToast(`Skipped "${f.name}": exceeds 25 MB upload limit`, 'danger');
+              continue;
+            }
             const isImg = f.type?.startsWith('image/') || /\.(png|jpg|jpeg|webp|gif|bmp)$/i.test(f.name);
             const targetDir = explicitDest ? destDir : (isImg && !state.currentFolderId ? state.paths.screenshots : destDir);
             const base64 = await readFileAsBase64(f);
@@ -5552,18 +5671,24 @@
       }
     }
 
-    async function terminateBackgroundApp(pid, name) {
+    async function terminateBackgroundApp(pid) {
       if (!IS_NATIVE_HOST) return;
+      const proc = (state.backgroundApps || []).find(p => Number(p.pid) === Number(pid));
+      const label = proc?.name || `PID ${pid}`;
       try {
-        const res = await hostCall('system.killProcess', { pid });
-        showToast(res?.message || `Stopped ${name}`, res?.ok ? 'success' : 'danger');
+        const res = await hostCall('system.killProcess', {
+          pid: Number(pid),
+          expectedName: proc?.name || undefined,
+          expectedPath: proc?.executablePath || undefined
+        });
+        showToast(res?.message || `Stopped ${label}`, res?.ok ? 'success' : 'danger');
         if (res?.ok) {
-          state.backgroundApps = state.backgroundApps.filter(p => p.pid !== pid);
+          state.backgroundApps = state.backgroundApps.filter(p => Number(p.pid) !== Number(pid));
           renderSettingsModal();
           lucide.createIcons();
         }
       } catch (e) {
-        showToast(`Failed to stop ${name}: ${e.message}`, 'danger');
+        showToast(`Failed to stop ${label}: ${e.message}`, 'danger');
       }
     }
 
@@ -5715,8 +5840,11 @@
     setInterval(() => {
       if (!IS_NATIVE_HOST || !state.autoRefreshScreenshots || isAnyModalOpen() || state.searchQuery.trim()) return;
       if ((state.activeNav === 'screenshots' || state.activeNav === 'photos') && !state.currentFolderId) {
-        loadDirectoryView(state.activeNav, null).then(() => {
+        const expectedNav = state.activeNav;
+        loadDirectoryView(expectedNav, null).then(() => {
+          if (state.activeNav !== expectedNav || state.currentFolderId || isAnyModalOpen() || state.searchQuery.trim()) return;
           renderWorkspaceToolbarAndInfo();
+          renderFiles();
         }).catch(() => {});
       }
     }, 10000);

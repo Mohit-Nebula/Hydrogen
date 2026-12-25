@@ -26,7 +26,9 @@ public sealed class RamGovernorService : IDisposable
     private bool _isMinimized;
     private bool _trimmedForCurrentIdle;
     private bool _trimmedForCurrentMinimize;
-    private bool _disposed;
+    private int _isTrimming;
+    private int _disposed;
+    private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     public RamGovernorService(ShellThumbnailService thumbnailService)
         : this(
@@ -41,7 +43,8 @@ public sealed class RamGovernorService : IDisposable
     {
         _evictCacheCallback = evictCacheCallback;
         _cacheStatsProvider = cacheStatsProvider;
-        _watchdogTimer = new Timer(OnWatchdogTick, null, TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(3));
+        // One-shot periodic arming prevents overlapping timer callbacks when a trim runs longer than 3s
+        _watchdogTimer = new Timer(OnWatchdogTick, null, TimeSpan.FromSeconds(3), Timeout.InfiniteTimeSpan);
     }
 
     public event EventHandler<MemoryStats>? MemoryUpdated;
@@ -82,7 +85,11 @@ public sealed class RamGovernorService : IDisposable
 
         if (shouldTrim)
         {
-            _ = Task.Run(() => TrimMemory(evictThumbnailsFraction: 0.25));
+            _ = Task.Run(() =>
+            {
+                try { TrimMemory(evictThumbnailsFraction: 0.25); }
+                catch { }
+            });
         }
     }
 
@@ -155,97 +162,127 @@ public sealed class RamGovernorService : IDisposable
 
     public MemoryStats TrimMemory(double evictThumbnailsFraction = 0.0)
     {
-        if (_disposed)
+        if (IsDisposed)
         {
             return default;
         }
 
-        if (evictThumbnailsFraction > 0)
+        if (Interlocked.CompareExchange(ref _isTrimming, 1, 0) != 0)
         {
-            _evictCacheCallback(evictThumbnailsFraction);
+            return GetMemoryStats();
         }
-
-        TrimRequested?.Invoke(this, EventArgs.Empty);
-
-        GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-        GC.WaitForPendingFinalizers();
-        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
 
         try
         {
-            using var process = Process.GetCurrentProcess();
-            NativeMethods.SetProcessWorkingSetSize(process.Handle, new IntPtr(-1), new IntPtr(-1));
-        }
-        catch
-        {
-            // Ignore if OS restricts working set trim
-        }
+            if (evictThumbnailsFraction > 0)
+            {
+                try { _evictCacheCallback(evictThumbnailsFraction); } catch { }
+            }
 
-        var stats = GetMemoryStats();
-        MemoryUpdated?.Invoke(this, stats);
-        return stats;
+            try { TrimRequested?.Invoke(this, EventArgs.Empty); } catch { }
+
+            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+
+            try
+            {
+                using var process = Process.GetCurrentProcess();
+                NativeMethods.SetProcessWorkingSetSize(process.Handle, new IntPtr(-1), new IntPtr(-1));
+            }
+            catch
+            {
+                // Ignore if OS restricts working set trim
+            }
+
+            var stats = GetMemoryStats();
+            try { MemoryUpdated?.Invoke(this, stats); } catch { }
+            return stats;
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _isTrimming, 0);
+        }
     }
 
     private void OnWatchdogTick(object? state)
     {
-        if (_disposed)
+        if (IsDisposed)
         {
             return;
         }
 
-        var stats = GetMemoryStats();
-        MemoryUpdated?.Invoke(this, stats);
-
-        if (stats.PrivateWorkingSetBytes > AutoEvictThresholdBytes)
+        try
         {
-            bool canAutoTrim = false;
+            var stats = GetMemoryStats();
+            try { MemoryUpdated?.Invoke(this, stats); } catch { }
+
+            if (stats.PrivateWorkingSetBytes > AutoEvictThresholdBytes)
+            {
+                bool canAutoTrim = false;
+                lock (_stateLock)
+                {
+                    if (DateTime.UtcNow - _lastAutoTrimUtc >= MinAutoTrimCooldown)
+                    {
+                        _lastAutoTrimUtc = DateTime.UtcNow;
+                        canAutoTrim = true;
+                    }
+                }
+
+                if (canAutoTrim)
+                {
+                    try { _evictCacheCallback(0.50); } catch { }
+                    TrimMemory();
+                }
+                return;
+            }
+
+            bool shouldIdleTrim = false;
             lock (_stateLock)
             {
-                if (DateTime.UtcNow - _lastAutoTrimUtc >= MinAutoTrimCooldown)
+                if (_isMinimized && !_trimmedForCurrentMinimize)
                 {
-                    _lastAutoTrimUtc = DateTime.UtcNow;
-                    canAutoTrim = true;
+                    _trimmedForCurrentMinimize = true;
+                    shouldIdleTrim = true;
+                }
+                else if (!_trimmedForCurrentIdle && (DateTime.UtcNow - _lastActivityUtc) >= IdleTrimDelay)
+                {
+                    _trimmedForCurrentIdle = true;
+                    shouldIdleTrim = true;
                 }
             }
 
-            if (canAutoTrim)
+            if (shouldIdleTrim)
             {
-                _evictCacheCallback(0.50);
                 TrimMemory();
             }
-            return;
         }
-
-        bool shouldIdleTrim = false;
-        lock (_stateLock)
+        catch
         {
-            if (_isMinimized && !_trimmedForCurrentMinimize)
-            {
-                _trimmedForCurrentMinimize = true;
-                shouldIdleTrim = true;
-            }
-            else if (!_trimmedForCurrentIdle && (DateTime.UtcNow - _lastActivityUtc) >= IdleTrimDelay)
-            {
-                _trimmedForCurrentIdle = true;
-                shouldIdleTrim = true;
-            }
+            // Never allow exceptions to escape Timer threadpool callback
         }
-
-        if (shouldIdleTrim)
+        finally
         {
-            TrimMemory();
+            if (!IsDisposed)
+            {
+                try { _watchdogTimer.Change(TimeSpan.FromSeconds(3), Timeout.InfiniteTimeSpan); }
+                catch (ObjectDisposedException) { }
+            }
         }
     }
 
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
 
-        _disposed = true;
-        _watchdogTimer.Dispose();
+        using var done = new ManualResetEvent(false);
+        if (_watchdogTimer.Dispose(done))
+        {
+            done.WaitOne(TimeSpan.FromSeconds(2));
+        }
     }
 }

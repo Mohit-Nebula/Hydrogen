@@ -19,8 +19,10 @@ public sealed class PdfContentIndexService : IDisposable
     private readonly ConcurrentQueue<(string Path, bool Force)> _queue = new();
     private readonly ConcurrentDictionary<string, byte> _queuedSet = new(StringComparer.OrdinalIgnoreCase);
     private readonly CancellationTokenSource _lifetimeCts = new();
+    private readonly object _drainLock = new();
+    private Task? _drainTask;
     private int _isDraining;
-    private bool _disposed;
+    private int _disposed;
 
     public PdfContentIndexService(DatabaseService database)
     {
@@ -32,10 +34,19 @@ public sealed class PdfContentIndexService : IDisposable
 
     public void EnqueueFile(string pdfPath, bool force = false)
     {
-        if (_disposed || string.IsNullOrWhiteSpace(pdfPath)) return;
+        if (Volatile.Read(ref _disposed) != 0 || string.IsNullOrWhiteSpace(pdfPath)) return;
         if (!pdfPath.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) return;
 
-        string fullPath = Path.GetFullPath(pdfPath);
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(pdfPath);
+        }
+        catch
+        {
+            return;
+        }
+
         if (_queuedSet.TryAdd(fullPath, 0))
         {
             _queue.Enqueue((fullPath, force));
@@ -45,7 +56,7 @@ public sealed class PdfContentIndexService : IDisposable
 
     public Task<int> EnqueueFolderAsync(string folderPath, bool recursive = true, CancellationToken cancellationToken = default)
     {
-        if (_disposed || !Directory.Exists(folderPath))
+        if (Volatile.Read(ref _disposed) != 0 || !Directory.Exists(folderPath))
         {
             return Task.FromResult(0);
         }
@@ -69,7 +80,7 @@ public sealed class PdfContentIndexService : IDisposable
 
             foreach (var file in files)
             {
-                if (cancellationToken.IsCancellationRequested || _disposed) break;
+                if (cancellationToken.IsCancellationRequested || Volatile.Read(ref _disposed) != 0) break;
                 EnqueueFile(file);
                 count++;
             }
@@ -79,19 +90,28 @@ public sealed class PdfContentIndexService : IDisposable
 
     private void TriggerDrain()
     {
+        if (Volatile.Read(ref _disposed) != 0) return;
         if (Interlocked.CompareExchange(ref _isDraining, 1, 0) != 0)
         {
             return;
         }
 
-        _ = Task.Run(DrainQueueAsync);
+        lock (_drainLock)
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                Interlocked.Exchange(ref _isDraining, 0);
+                return;
+            }
+            _drainTask = Task.Run(DrainQueueAsync);
+        }
     }
 
     private async Task DrainQueueAsync()
     {
         try
         {
-            while (!_disposed && !_lifetimeCts.IsCancellationRequested && _queue.TryDequeue(out var item))
+            while (Volatile.Read(ref _disposed) == 0 && !_lifetimeCts.IsCancellationRequested && _queue.TryDequeue(out var item))
             {
                 _queuedSet.TryRemove(item.Path, out _);
 
@@ -104,13 +124,17 @@ public sealed class PdfContentIndexService : IDisposable
                 {
                     break;
                 }
+                catch (ObjectDisposedException)
+                {
+                    break;
+                }
                 catch
                 {
                     // Skip unreadable/corrupted PDFs without halting background indexing
                 }
                 finally
                 {
-                    _workerGate.Release();
+                    try { _workerGate.Release(); } catch (ObjectDisposedException) { }
                 }
 
                 await Task.Delay(35, _lifetimeCts.Token).ConfigureAwait(false);
@@ -120,10 +144,14 @@ public sealed class PdfContentIndexService : IDisposable
         {
             // Shutdown
         }
+        catch (ObjectDisposedException)
+        {
+            // Shutdown
+        }
         finally
         {
             Interlocked.Exchange(ref _isDraining, 0);
-            if (!_disposed && !_queue.IsEmpty)
+            if (Volatile.Read(ref _disposed) == 0 && !_queue.IsEmpty)
             {
                 TriggerDrain();
             }
@@ -159,25 +187,35 @@ public sealed class PdfContentIndexService : IDisposable
 
         await PdfiumService.GlobalPdfGate.WaitAsync(ct).ConfigureAwait(false);
         IntPtr doc = IntPtr.Zero;
+        bool gateHeld = true;
         try
         {
             doc = PdfiumNative.FPDF_LoadDocument(filePath, null);
             if (doc == IntPtr.Zero) return;
             pageCount = PdfiumNative.FPDF_GetPageCount(doc);
         }
+        catch
+        {
+            if (doc != IntPtr.Zero)
+            {
+                PdfiumNative.FPDF_CloseDocument(doc);
+                doc = IntPtr.Zero;
+            }
+            throw;
+        }
         finally
         {
-            if (doc == IntPtr.Zero)
+            if (gateHeld)
             {
                 PdfiumService.GlobalPdfGate.Release();
+                gateHeld = false;
             }
         }
 
+        if (doc == IntPtr.Zero) return;
+
         try
         {
-            // Gate currently held for initial check — release right away so per-page slicing yields cleanly!
-            PdfiumService.GlobalPdfGate.Release();
-
             for (int p = 0; p < pageCount; p++)
             {
                 ct.ThrowIfCancellationRequested();
@@ -253,11 +291,23 @@ public sealed class PdfContentIndexService : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+
+        Task? drain;
+        lock (_drainLock)
+        {
+            drain = _drainTask;
+        }
+
         try { _lifetimeCts.Cancel(); } catch { }
-        _lifetimeCts.Dispose();
-        _workerGate.Dispose();
+        try { drain?.Wait(TimeSpan.FromSeconds(3)); } catch { }
+
+        bool completed = drain is null || drain.IsCompleted;
+        if (completed)
+        {
+            _lifetimeCts.Dispose();
+            _workerGate.Dispose();
+        }
         PdfiumService.ReleaseLibrary();
     }
 }

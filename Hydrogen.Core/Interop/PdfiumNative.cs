@@ -52,6 +52,8 @@ public static class PdfiumNative
         public IntPtr m_pUserFontPaths;
         public IntPtr m_pIsolate;
         public uint m_v8EmbedderSlot;
+        public IntPtr m_pPlatform;
+        public int m_RendererType;
     }
 
     [StructLayout(LayoutKind.Sequential)]

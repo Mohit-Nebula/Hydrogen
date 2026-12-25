@@ -22,8 +22,10 @@ public sealed class AutoWatchService : IDisposable
     private readonly List<FileSystemWatcher> _watchers = new();
     private readonly ConcurrentDictionary<string, byte> _inFlightPaths = new(StringComparer.OrdinalIgnoreCase);
 
-    private bool _isEnabled;
-    private bool _disposed;
+    private volatile bool _isEnabled;
+    private int _disposed;
+    private readonly CancellationTokenSource _lifetimeCts = new();
+    private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     public AutoWatchService(
         DatabaseService database,
@@ -42,61 +44,95 @@ public sealed class AutoWatchService : IDisposable
 
     public void SetEnabled(bool enabled)
     {
-        if (_isEnabled == enabled && _watchers.Count > 0 == enabled)
+        bool changed;
+        lock (_watcherLock)
         {
-            return;
+            if (IsDisposed) return;
+            if (_isEnabled == enabled && (_watchers.Count > 0) == enabled)
+            {
+                return;
+            }
+
+            _isEnabled = enabled;
+            changed = true;
+            if (enabled)
+            {
+                ReloadWatchersInternal();
+            }
+            else
+            {
+                StopWatchersInternal();
+            }
         }
 
-        _isEnabled = enabled;
-        if (enabled)
+        if (changed)
         {
-            ReloadWatchers();
+            EnabledStateChanged?.Invoke(this, enabled);
         }
-        else
-        {
-            StopAllWatchers();
-        }
-
-        EnabledStateChanged?.Invoke(this, _isEnabled);
     }
 
     public void ReloadWatchers()
     {
         lock (_watcherLock)
         {
-            StopWatchersInternal();
-            if (_disposed || !_isEnabled)
+            ReloadWatchersInternal();
+        }
+    }
+
+    private void ReloadWatchersInternal()
+    {
+        StopWatchersInternal();
+        if (IsDisposed || !_isEnabled)
+        {
+            return;
+        }
+
+        foreach (var source in _database.GetAutoWatchSources())
+        {
+            if (!source.IsEnabled || !Directory.Exists(source.FolderPath))
             {
-                return;
+                continue;
             }
 
-            foreach (var source in _database.GetAutoWatchSources())
+            try
             {
-                if (!source.IsEnabled || !Directory.Exists(source.FolderPath))
+                var watcher = new FileSystemWatcher(source.FolderPath)
                 {
-                    continue;
-                }
+                    IncludeSubdirectories = false,
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.CreationTime,
+                    InternalBufferSize = 32 * 1024
+                };
 
-                try
-                {
-                    var watcher = new FileSystemWatcher(source.FolderPath)
-                    {
-                        IncludeSubdirectories = false,
-                        NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.CreationTime,
-                        InternalBufferSize = 32 * 1024
-                    };
-
-                    watcher.Created += OnFileActivity;
-                    watcher.Renamed += OnFileRenamed;
-                    watcher.EnableRaisingEvents = true;
-                    _watchers.Add(watcher);
-                }
-                catch
-                {
-                    // Skip inaccessible directories
-                }
+                watcher.Created += OnFileActivity;
+                watcher.Renamed += OnFileRenamed;
+                watcher.Error += OnWatcherError;
+                watcher.EnableRaisingEvents = true;
+                _watchers.Add(watcher);
+            }
+            catch
+            {
+                // Skip inaccessible directories
             }
         }
+    }
+
+    private void OnWatcherError(object sender, ErrorEventArgs e)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(500, _lifetimeCts.Token).ConfigureAwait(false);
+                if (!IsDisposed && _isEnabled)
+                {
+                    ReloadWatchers();
+                }
+            }
+            catch
+            {
+                // Shutdown or recovery race
+            }
+        });
     }
 
     public static bool MatchesKeywordPattern(string fileName, string pattern)
@@ -111,23 +147,24 @@ public sealed class AutoWatchService : IDisposable
             return true;
         }
 
-        var orGroups = pattern.Split(new[] { '|', ',' }, StringSplitOptions.RemoveEmptyEntries);
+        var orGroups = pattern.Split(new[] { '|', ',' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         foreach (var orGroup in orGroups)
         {
-            var andTerms = orGroup.Split(new[] { '+', '&' }, StringSplitOptions.RemoveEmptyEntries);
+            var andTerms = orGroup.Split(new[] { '+', '&' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if (andTerms.Length == 0)
             {
                 continue;
             }
 
+            bool hasTerm = false;
             bool allMatch = true;
-            foreach (var rawTerm in andTerms)
+            foreach (var term in andTerms)
             {
-                var term = rawTerm.Trim();
                 if (string.IsNullOrEmpty(term))
                 {
                     continue;
                 }
+                hasTerm = true;
                 if (!fileName.Contains(term, StringComparison.OrdinalIgnoreCase))
                 {
                     allMatch = false;
@@ -135,7 +172,7 @@ public sealed class AutoWatchService : IDisposable
                 }
             }
 
-            if (allMatch)
+            if (hasTerm && allMatch)
             {
                 return true;
             }
@@ -146,7 +183,7 @@ public sealed class AutoWatchService : IDisposable
 
     private void OnFileActivity(object sender, FileSystemEventArgs e)
     {
-        if (!_isEnabled || _disposed)
+        if (!_isEnabled || IsDisposed)
         {
             return;
         }
@@ -155,7 +192,7 @@ public sealed class AutoWatchService : IDisposable
 
     private void OnFileRenamed(object sender, RenamedEventArgs e)
     {
-        if (!_isEnabled || _disposed)
+        if (!_isEnabled || IsDisposed)
         {
             return;
         }
@@ -164,7 +201,7 @@ public sealed class AutoWatchService : IDisposable
 
     private void QueueCandidate(string fullPath)
     {
-        if (string.IsNullOrWhiteSpace(fullPath) || IsTemporaryOrHiddenName(fullPath))
+        if (string.IsNullOrWhiteSpace(fullPath))
         {
             return;
         }
@@ -178,7 +215,15 @@ public sealed class AutoWatchService : IDisposable
         {
             try
             {
-                await ProcessFileAsync(fullPath).ConfigureAwait(false);
+                await ProcessFileAsync(fullPath, _lifetimeCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // Shutdown
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"AutoWatch error for '{fullPath}': {ex.Message}");
             }
             finally
             {
@@ -187,12 +232,12 @@ public sealed class AutoWatchService : IDisposable
         });
     }
 
-    private async Task ProcessFileAsync(string fullPath)
+    private async Task ProcessFileAsync(string fullPath, CancellationToken ct)
     {
         // Let initial shell/browser rename settle
-        await Task.Delay(350).ConfigureAwait(false);
+        await Task.Delay(350, ct).ConfigureAwait(false);
 
-        if (!_isEnabled || _disposed || !File.Exists(fullPath) || Directory.Exists(fullPath))
+        if (!_isEnabled || IsDisposed || !File.Exists(fullPath) || Directory.Exists(fullPath))
         {
             return;
         }
@@ -209,7 +254,7 @@ public sealed class AutoWatchService : IDisposable
         bool alreadyUnlocked = false;
         if (matched is null)
         {
-            if (!await WaitForFileUnlockedAsync(fullPath).ConfigureAwait(false) || !_isEnabled || _disposed || !File.Exists(fullPath))
+            if (!await WaitForFileUnlockedAsync(fullPath, ct).ConfigureAwait(false) || !_isEnabled || IsDisposed || !File.Exists(fullPath))
             {
                 return;
             }
@@ -222,25 +267,33 @@ public sealed class AutoWatchService : IDisposable
             }
         }
 
-        if (matched is null)
+        if (matched is null || string.IsNullOrWhiteSpace(matched.DestinationPath) || !Path.IsPathRooted(matched.DestinationPath))
         {
             return;
         }
 
-        // Avoid moving if file is already inside the destination directory
-        var currentDir = Path.GetDirectoryName(fullPath) ?? string.Empty;
-        if (string.Equals(
-            Path.TrimEndingDirectorySeparator(currentDir),
-            Path.TrimEndingDirectorySeparator(matched.DestinationPath),
-            StringComparison.OrdinalIgnoreCase))
+        // Avoid moving if file is already inside the destination directory (canonicalized comparison prevents loops)
+        string currentDirNorm;
+        string destDirNorm;
+        try
+        {
+            currentDirNorm = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetDirectoryName(fullPath) ?? string.Empty));
+            destDirNorm = Path.TrimEndingDirectorySeparator(Path.GetFullPath(matched.DestinationPath));
+        }
+        catch
+        {
+            return;
+        }
+
+        if (string.Equals(currentDirNorm, destDirNorm, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
 
         if (!alreadyUnlocked)
         {
-            bool ready = await WaitForFileUnlockedAsync(fullPath).ConfigureAwait(false);
-            if (!ready || !_isEnabled || _disposed || !File.Exists(fullPath))
+            bool ready = await WaitForFileUnlockedAsync(fullPath, ct).ConfigureAwait(false);
+            if (!ready || !_isEnabled || IsDisposed || !File.Exists(fullPath))
             {
                 return;
             }
@@ -248,7 +301,7 @@ public sealed class AutoWatchService : IDisposable
 
         try
         {
-            var finalPath = _fileSystem.MoveItemSafe(fullPath, matched.DestinationPath);
+            var finalPath = _fileSystem.MoveItemSafe(fullPath, destDirNorm);
             _database.UpdateTagAndNotePath(fullPath, finalPath);
 
             var ruleLabel = string.IsNullOrWhiteSpace(matched.RuleName)
@@ -307,7 +360,7 @@ public sealed class AutoWatchService : IDisposable
                     ext.Equals(".html", StringComparison.OrdinalIgnoreCase) ||
                     ext.Equals(".xml", StringComparison.OrdinalIgnoreCase))
                 {
-                    return _fileSystem.ReadTextPreview(fullPath, maxBytes: 16384);
+                    return _fileSystem.ReadTextPreviewRaw(fullPath, maxBytes: 16384);
                 }
             }
         }
@@ -340,7 +393,18 @@ public sealed class AutoWatchService : IDisposable
         try
         {
             var attrs = File.GetAttributes(fullPath);
-            if ((attrs & (FileAttributes.Hidden | FileAttributes.System | FileAttributes.Temporary)) != 0)
+            const FileAttributes skipMask =
+                FileAttributes.Hidden |
+                FileAttributes.System |
+                FileAttributes.Temporary |
+                FileAttributes.ReparsePoint |
+                FileAttributes.Offline;
+            if ((attrs & skipMask) != 0)
+            {
+                return true;
+            }
+            int rawAttrs = (int)attrs;
+            if ((rawAttrs & (Interop.NativeMethods.FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | Interop.NativeMethods.FILE_ATTRIBUTE_RECALL_ON_OPEN)) != 0)
             {
                 return true;
             }
@@ -353,11 +417,12 @@ public sealed class AutoWatchService : IDisposable
         return false;
     }
 
-    private static async Task<bool> WaitForFileUnlockedAsync(string path)
+    private static async Task<bool> WaitForFileUnlockedAsync(string path, CancellationToken ct)
     {
         int delayMs = 300;
         for (int attempt = 0; attempt < 15; attempt++)
         {
+            ct.ThrowIfCancellationRequested();
             if (!File.Exists(path))
             {
                 return false;
@@ -365,12 +430,12 @@ public sealed class AutoWatchService : IDisposable
 
             try
             {
-                using var fs = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
                 return true;
             }
             catch (IOException)
             {
-                await Task.Delay(delayMs).ConfigureAwait(false);
+                await Task.Delay(delayMs, ct).ConfigureAwait(false);
                 delayMs = Math.Min(1500, delayMs + 200);
             }
             catch (UnauthorizedAccessException)
@@ -396,6 +461,7 @@ public sealed class AutoWatchService : IDisposable
             watcher.EnableRaisingEvents = false;
             watcher.Created -= OnFileActivity;
             watcher.Renamed -= OnFileRenamed;
+            watcher.Error -= OnWatcherError;
             watcher.Dispose();
         }
         _watchers.Clear();
@@ -403,11 +469,12 @@ public sealed class AutoWatchService : IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
-        _disposed = true;
+        try { _lifetimeCts.Cancel(); } catch { }
         StopAllWatchers();
+        _lifetimeCts.Dispose();
     }
 }

@@ -283,6 +283,28 @@ public sealed class FileSystemService
         return list;
     }
 
+    private static readonly HashSet<string> ReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+
+    public static bool IsValidSingleSegmentName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        if (name is "." or "..") return false;
+        if (name.EndsWith('.') || name.EndsWith(' ')) return false;
+        if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return false;
+        if (name.Contains('/') || name.Contains('\\')) return false;
+        if (Path.IsPathRooted(name)) return false;
+
+        int dotIdx = name.IndexOf('.');
+        string stem = dotIdx >= 0 ? name[..dotIdx] : name;
+        if (ReservedDeviceNames.Contains(stem)) return false;
+        return true;
+    }
+
     public string CreateNewFolder(string parentDirectory, string baseName = "New folder")
     {
         if (!Directory.Exists(parentDirectory))
@@ -290,15 +312,29 @@ public sealed class FileSystemService
             throw new DirectoryNotFoundException($"Directory not found: {parentDirectory}");
         }
 
-        var candidate = Path.Combine(parentDirectory, baseName);
+        string trimmed = (baseName ?? string.Empty).Trim();
+        if (!IsValidSingleSegmentName(trimmed))
+        {
+            throw new ArgumentException("Folder name is invalid or reserved.", nameof(baseName));
+        }
+
+        string parentFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(parentDirectory));
+        var candidate = Path.Combine(parentFull, trimmed);
         int counter = 2;
         while (Directory.Exists(candidate) || File.Exists(candidate))
         {
-            candidate = Path.Combine(parentDirectory, $"{baseName} ({counter++})");
+            candidate = Path.Combine(parentFull, $"{trimmed} ({counter++})");
         }
 
-        Directory.CreateDirectory(candidate);
-        return candidate;
+        string candidateFull = Path.GetFullPath(candidate);
+        string prefix = parentFull + Path.DirectorySeparatorChar;
+        if (!candidateFull.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Target folder resolves outside parent directory.");
+        }
+
+        Directory.CreateDirectory(candidateFull);
+        return candidateFull;
     }
 
     public string RenameItem(string currentPath, string newName)
@@ -309,41 +345,42 @@ public sealed class FileSystemService
         }
 
         var trimmed = newName.Trim();
-        if (trimmed.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        if (!IsValidSingleSegmentName(trimmed))
         {
-            throw new ArgumentException("Name contains invalid characters.", nameof(newName));
+            throw new ArgumentException("Name contains invalid characters or is reserved.", nameof(newName));
         }
 
-        var parent = Path.GetDirectoryName(currentPath)
+        string normalizedCurrent = Path.TrimEndingDirectorySeparator(Path.GetFullPath(currentPath));
+        var parent = Path.GetDirectoryName(normalizedCurrent)
             ?? throw new InvalidOperationException("Cannot rename a root drive.");
 
         var targetPath = Path.Combine(parent, trimmed);
-        if (string.Equals(currentPath, targetPath, StringComparison.Ordinal))
+        if (string.Equals(normalizedCurrent, targetPath, StringComparison.Ordinal))
         {
-            return currentPath;
+            return normalizedCurrent;
         }
 
-        if (Directory.Exists(currentPath))
+        if (Directory.Exists(normalizedCurrent))
         {
-            if (Directory.Exists(targetPath) && !string.Equals(currentPath, targetPath, StringComparison.OrdinalIgnoreCase))
+            if (Directory.Exists(targetPath) && !string.Equals(normalizedCurrent, targetPath, StringComparison.OrdinalIgnoreCase))
             {
                 throw new IOException($"A folder named '{trimmed}' already exists.");
             }
-            Directory.Move(currentPath, targetPath);
+            Directory.Move(normalizedCurrent, targetPath);
             return targetPath;
         }
 
-        if (File.Exists(currentPath))
+        if (File.Exists(normalizedCurrent))
         {
-            if (File.Exists(targetPath) && !string.Equals(currentPath, targetPath, StringComparison.OrdinalIgnoreCase))
+            if (File.Exists(targetPath) && !string.Equals(normalizedCurrent, targetPath, StringComparison.OrdinalIgnoreCase))
             {
                 throw new IOException($"A file named '{trimmed}' already exists.");
             }
-            File.Move(currentPath, targetPath);
+            File.Move(normalizedCurrent, targetPath);
             return targetPath;
         }
 
-        throw new FileNotFoundException("Item no longer exists.", currentPath);
+        throw new FileNotFoundException("Item no longer exists.", normalizedCurrent);
     }
 
     public bool DeleteToRecycleBin(string path)
@@ -353,13 +390,41 @@ public sealed class FileSystemService
             return false;
         }
 
+        if (path.Contains('\0') || path.Contains('*') || path.Contains('?'))
+        {
+            return false;
+        }
+
+        string normalized;
+        try
+        {
+            normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        }
+        catch
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(normalized) || !File.Exists(normalized) && !Directory.Exists(normalized))
+        {
+            return false;
+        }
+
+        // Prevent attempting to delete a drive root
+        string? root = Path.GetPathRoot(normalized);
+        if (!string.IsNullOrEmpty(root) &&
+            string.Equals(Path.TrimEndingDirectorySeparator(root), normalized, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
         var fileOp = new NativeMethods.SHFILEOPSTRUCT
         {
             hwnd = IntPtr.Zero,
             wFunc = NativeMethods.FO_DELETE,
-            pFrom = path + "\0\0",
+            pFrom = normalized + "\0\0",
             pTo = null,
-            fFlags = NativeMethods.FOF_ALLOWUNDO | NativeMethods.FOF_NOCONFIRMATION | NativeMethods.FOF_NOERRORUI | NativeMethods.FOF_SILENT,
+            fFlags = NativeMethods.FOF_ALLOWUNDO | NativeMethods.FOF_NOCONFIRMATION | NativeMethods.FOF_NOERRORUI | NativeMethods.FOF_SILENT | 0x4000, // FOF_WANTNUKEWARNING
             fAnyOperationsAborted = false,
             hNameMappings = IntPtr.Zero,
             lpszProgressTitle = null
@@ -418,20 +483,23 @@ public sealed class FileSystemService
             dynamic? shell = Activator.CreateInstance(shellType);
             if (shell is null) return list;
 
+            dynamic? rb = null;
+            dynamic? items = null;
             try
             {
-                dynamic? rb = shell.NameSpace(10);
+                rb = shell.NameSpace(10);
                 if (rb is null) return list;
 
-                dynamic items = rb.Items();
+                items = rb.Items();
                 int count = (int)items.Count;
                 int limit = Math.Min(count, maxCount);
 
                 for (int i = 0; i < limit; i++)
                 {
+                    dynamic? item = null;
                     try
                     {
-                        dynamic item = items.Item(i);
+                        item = items.Item(i);
                         string name = Convert.ToString(item.Name) ?? string.Empty;
                         string path = Convert.ToString(item.Path) ?? string.Empty;
                         bool isFolder = (bool)item.IsFolder;
@@ -454,14 +522,17 @@ public sealed class FileSystemService
                     {
                         // Skip unreadable shell item
                     }
+                    finally
+                    {
+                        if (item is not null && Marshal.IsComObject(item)) Marshal.ReleaseComObject(item);
+                    }
                 }
             }
             finally
             {
-                if (Marshal.IsComObject(shell))
-                {
-                    Marshal.ReleaseComObject(shell);
-                }
+                if (items is not null && Marshal.IsComObject(items)) Marshal.ReleaseComObject(items);
+                if (rb is not null && Marshal.IsComObject(rb)) Marshal.ReleaseComObject(rb);
+                if (Marshal.IsComObject(shell)) Marshal.ReleaseComObject(shell);
             }
 
             return list;
@@ -479,20 +550,30 @@ public sealed class FileSystemService
             dynamic? shell = Activator.CreateInstance(shellType);
             if (shell is null) return false;
 
+            dynamic? rb = null;
+            dynamic? items = null;
             try
             {
-                dynamic? rb = shell.NameSpace(10);
+                rb = shell.NameSpace(10);
                 if (rb is null) return false;
-                dynamic items = rb.Items();
+                items = rb.Items();
                 int count = (int)items.Count;
                 for (int i = 0; i < count; i++)
                 {
-                    dynamic item = items.Item(i);
-                    string path = Convert.ToString(item.Path) ?? string.Empty;
-                    if (string.Equals(path, recyclePath, StringComparison.OrdinalIgnoreCase))
+                    dynamic? item = null;
+                    try
                     {
-                        item.InvokeVerb("Restore");
-                        return true;
+                        item = items.Item(i);
+                        string path = Convert.ToString(item.Path) ?? string.Empty;
+                        if (string.Equals(path, recyclePath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            item.InvokeVerb("Restore");
+                            return true;
+                        }
+                    }
+                    finally
+                    {
+                        if (item is not null && Marshal.IsComObject(item)) Marshal.ReleaseComObject(item);
                     }
                 }
                 return false;
@@ -503,10 +584,9 @@ public sealed class FileSystemService
             }
             finally
             {
-                if (Marshal.IsComObject(shell))
-                {
-                    Marshal.ReleaseComObject(shell);
-                }
+                if (items is not null && Marshal.IsComObject(items)) Marshal.ReleaseComObject(items);
+                if (rb is not null && Marshal.IsComObject(rb)) Marshal.ReleaseComObject(rb);
+                if (Marshal.IsComObject(shell)) Marshal.ReleaseComObject(shell);
             }
         });
     }
@@ -525,7 +605,10 @@ public sealed class FileSystemService
             {
                 error = ex;
             }
-        });
+        })
+        {
+            IsBackground = true
+        };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         thread.Join();
@@ -646,11 +729,20 @@ public sealed class FileSystemService
     {
         if (!File.Exists(path)) return string.Empty;
 
-        PdfiumService.AcquireLibrary();
-        PdfiumService.GlobalPdfGate.Wait();
+        bool acquiredLibrary = false;
+        bool gateHeld = false;
         IntPtr doc = IntPtr.Zero;
         try
         {
+            PdfiumService.AcquireLibrary();
+            acquiredLibrary = true;
+
+            if (!PdfiumService.GlobalPdfGate.Wait(TimeSpan.FromSeconds(5)))
+            {
+                return string.Empty;
+            }
+            gateHeld = true;
+
             doc = PdfiumNative.FPDF_LoadDocument(path, null);
             if (doc == IntPtr.Zero) return string.Empty;
 
@@ -708,15 +800,31 @@ public sealed class FileSystemService
             {
                 PdfiumNative.FPDF_CloseDocument(doc);
             }
-            PdfiumService.GlobalPdfGate.Release();
+            if (gateHeld)
+            {
+                PdfiumService.GlobalPdfGate.Release();
+            }
+            if (acquiredLibrary)
+            {
+                PdfiumService.ReleaseLibrary();
+            }
         }
     }
 
     public void OpenWithDefaultApp(string path)
     {
-        Process.Start(new ProcessStartInfo
+        if (string.IsNullOrWhiteSpace(path) || path.StartsWith(@"\\", StringComparison.Ordinal))
         {
-            FileName = path,
+            throw new ArgumentException("Invalid or remote path.", nameof(path));
+        }
+        string fullPath = Path.GetFullPath(path);
+        if (!File.Exists(fullPath) && !Directory.Exists(fullPath))
+        {
+            throw new FileNotFoundException("Target item not found.", fullPath);
+        }
+        using var proc = Process.Start(new ProcessStartInfo
+        {
+            FileName = fullPath,
             UseShellExecute = true
         });
     }
@@ -728,44 +836,67 @@ public sealed class FileSystemService
             throw new ArgumentException("Source and destination paths are required.");
         }
 
-        Directory.CreateDirectory(destinationDirectory);
+        string srcFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourcePath));
+        string destFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destinationDirectory));
 
-        bool isDir = Directory.Exists(sourcePath);
-        if (!isDir && !File.Exists(sourcePath))
+        string? srcRoot = Path.GetPathRoot(srcFull);
+        if (!string.IsNullOrEmpty(srcRoot) &&
+            string.Equals(Path.TrimEndingDirectorySeparator(srcRoot), srcFull, StringComparison.OrdinalIgnoreCase))
         {
-            throw new FileNotFoundException("Source item does not exist.", sourcePath);
+            throw new InvalidOperationException("Cannot move a root drive.");
         }
 
-        string fileName = Path.GetFileName(sourcePath);
-        string targetPath = GetCollisionSafePath(destinationDirectory, fileName, isDir);
-
-        if (string.Equals(sourcePath, targetPath, StringComparison.OrdinalIgnoreCase))
+        bool isDir = Directory.Exists(srcFull);
+        if (!isDir && !File.Exists(srcFull))
         {
-            return sourcePath;
+            throw new FileNotFoundException("Source item does not exist.", srcFull);
         }
+
+        if (isDir && (string.Equals(destFull, srcFull, StringComparison.OrdinalIgnoreCase) ||
+                      destFull.StartsWith(srcFull + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new InvalidOperationException("Cannot move a folder into itself or one of its subfolders.");
+        }
+
+        Directory.CreateDirectory(destFull);
+
+        string fileName = Path.GetFileName(srcFull);
+        if (string.IsNullOrEmpty(fileName))
+        {
+            throw new ArgumentException("Invalid source item name.", nameof(sourcePath));
+        }
+
+        string targetPath = GetCollisionSafePath(destFull, fileName, isDir);
+
+        if (string.Equals(srcFull, targetPath, StringComparison.OrdinalIgnoreCase))
+        {
+            return srcFull;
+        }
+
+        const int ErrorNotSameDevice = unchecked((int)0x80070011);
 
         if (isDir)
         {
             try
             {
-                Directory.Move(sourcePath, targetPath);
+                Directory.Move(srcFull, targetPath);
             }
-            catch (IOException)
+            catch (IOException ex) when (ex.HResult == ErrorNotSameDevice)
             {
-                CopyDirectoryRecursive(sourcePath, targetPath);
-                Directory.Delete(sourcePath, recursive: true);
+                CopyDirectoryRecursive(srcFull, targetPath);
+                Directory.Delete(srcFull, recursive: true);
             }
         }
         else
         {
             try
             {
-                File.Move(sourcePath, targetPath);
+                File.Move(srcFull, targetPath);
             }
-            catch (IOException)
+            catch (IOException ex) when (ex.HResult == ErrorNotSameDevice)
             {
-                File.Copy(sourcePath, targetPath, overwrite: false);
-                File.Delete(sourcePath);
+                File.Copy(srcFull, targetPath, overwrite: false);
+                File.Delete(srcFull);
             }
         }
 
@@ -955,16 +1086,59 @@ public sealed class FileSystemService
         return new FolderSummary(files, dirs, bytes);
     }
 
-    public string ReadTextPreview(string path, int maxBytes = 131072)
+    public string ReadTextPreviewRaw(string path, int maxBytes = 131072)
     {
-        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         int toRead = (int)Math.Min(maxBytes, fs.Length);
         byte[] buffer = new byte[toRead];
-        int read = fs.Read(buffer, 0, toRead);
-        var text = System.Text.Encoding.UTF8.GetString(buffer, 0, read);
-        if (fs.Length > maxBytes)
+        int totalRead = 0;
+        while (totalRead < toRead)
         {
-            text += "\n\n--- Preview truncated at 128 KB ---";
+            int n = fs.Read(buffer, totalRead, toRead - totalRead);
+            if (n <= 0) break;
+            totalRead += n;
+        }
+        return System.Text.Encoding.UTF8.GetString(buffer, 0, totalRead);
+    }
+
+    public string ReadTextPreview(string path, int maxBytes = 131072)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        long fileLen = fs.Length;
+        int toRead = (int)Math.Min(maxBytes, fileLen);
+        byte[] buffer = new byte[toRead];
+        int totalRead = 0;
+        while (totalRead < toRead)
+        {
+            int n = fs.Read(buffer, totalRead, toRead - totalRead);
+            if (n <= 0) break;
+            totalRead += n;
+        }
+
+        // Trim any split trailing UTF-8 continuation bytes when truncating mid-file
+        int validEnd = totalRead;
+        if (fileLen > maxBytes && validEnd > 0 && (buffer[validEnd - 1] & 0x80) != 0)
+        {
+            int back = 1;
+            while (back <= 3 && back < validEnd && (buffer[validEnd - back] & 0xC0) == 0x80)
+            {
+                back++;
+            }
+            if (back <= validEnd)
+            {
+                byte lead = buffer[validEnd - back];
+                int expectedLen = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+                if (back < expectedLen)
+                {
+                    validEnd -= back;
+                }
+            }
+        }
+
+        var text = System.Text.Encoding.UTF8.GetString(buffer, 0, validEnd);
+        if (fileLen > maxBytes)
+        {
+            text += $"\n\n--- Preview truncated at {FormatBytesCompact(maxBytes)} ---";
         }
         return text;
     }
@@ -974,10 +1148,20 @@ public sealed class FileSystemService
         Directory.CreateDirectory(destinationDir);
         foreach (var file in Directory.EnumerateFiles(sourceDir))
         {
+            try
+            {
+                if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) continue;
+            }
+            catch { continue; }
             File.Copy(file, Path.Combine(destinationDir, Path.GetFileName(file)), overwrite: false);
         }
         foreach (var subDir in Directory.EnumerateDirectories(sourceDir))
         {
+            try
+            {
+                if ((File.GetAttributes(subDir) & FileAttributes.ReparsePoint) != 0) continue;
+            }
+            catch { continue; }
             CopyDirectoryRecursive(subDir, Path.Combine(destinationDir, Path.GetFileName(subDir)));
         }
     }

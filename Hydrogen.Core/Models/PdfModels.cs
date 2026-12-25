@@ -181,8 +181,9 @@ public sealed class PdfRenderedBitmap : IDisposable
     {
         get
         {
-            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0 || _buffer is null, this);
-            return _buffer.AsSpan(0, DataLength);
+            var buf = Volatile.Read(ref _buffer);
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0 || buf is null, this);
+            return buf.AsSpan(0, DataLength);
         }
     }
 

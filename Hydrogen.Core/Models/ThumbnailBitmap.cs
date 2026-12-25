@@ -9,7 +9,7 @@ namespace Hydrogen.Core.Models;
 public sealed class ThumbnailBitmap : IDisposable
 {
     private byte[]? _pooledBuffer;
-    private bool _disposed;
+    private int _disposed;
 
     public ThumbnailBitmap(int width, int height, byte[] pooledBuffer, int dataLength)
     {
@@ -22,25 +22,25 @@ public sealed class ThumbnailBitmap : IDisposable
     public int Width { get; }
     public int Height { get; }
     public int DataLength { get; }
-    public bool IsDisposed => _disposed;
+    public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     public ReadOnlySpan<byte> Pixels
     {
         get
         {
-            ObjectDisposedException.ThrowIf(_disposed || _pooledBuffer is null, this);
-            return _pooledBuffer.AsSpan(0, DataLength);
+            var buffer = Volatile.Read(ref _pooledBuffer);
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0 || buffer is null, this);
+            return buffer.AsSpan(0, DataLength);
         }
     }
 
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
 
-        _disposed = true;
         var buffer = Interlocked.Exchange(ref _pooledBuffer, null);
         if (buffer is not null)
         {

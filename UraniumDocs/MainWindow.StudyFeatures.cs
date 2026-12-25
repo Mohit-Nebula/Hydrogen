@@ -204,9 +204,16 @@ public sealed partial class MainWindow
 
     private async void OnOpenAllFolderPdfsClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button btn && btn.Tag is string id)
+        try
         {
-            await OpenChapterFolderAsync(id);
+            if (sender is Button btn && btn.Tag is string id)
+            {
+                await OpenChapterFolderAsync(id);
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Could not open folder PDFs: {ex.Message}";
         }
     }
 
@@ -228,9 +235,16 @@ public sealed partial class MainWindow
 
     private async void OnChapterFileClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button btn && btn.Tag is string filePath && File.Exists(filePath))
+        try
         {
-            await OpenPdfFilesAsync(new[] { filePath });
+            if (sender is Button btn && btn.Tag is string filePath && File.Exists(filePath))
+            {
+                await OpenPdfFilesAsync(new[] { filePath });
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Could not open chapter PDF: {ex.Message}";
         }
     }
 
@@ -327,8 +341,12 @@ public sealed partial class MainWindow
     // Thumbnails, Hierarchical TOC TreeView, Bookmarks & Annotations
     // =========================================================================
 
+    private int _sidebarRefreshGen;
+    private int _annotRefreshGen;
+
     private async Task RefreshSidebarForSessionAsync(PdfTabSession session)
     {
+        int gen = Interlocked.Increment(ref _sidebarRefreshGen);
         SidebarThumbnails.Clear();
         for (int i = 0; i < session.TotalPages; i++)
         {
@@ -338,7 +356,12 @@ public sealed partial class MainWindow
         TocRootNodes.Clear();
         if (session.DocumentHandle != IntPtr.Zero)
         {
-            var flatToc = await _pdfium.GetTableOfContentsAsync(session.DocumentHandle);
+            var capturedHandle = session.DocumentHandle;
+            var flatToc = await _pdfium.GetTableOfContentsAsync(capturedHandle);
+            if (gen != _sidebarRefreshGen || !ReferenceEquals(session, _activePane.Session))
+            {
+                return;
+            }
             BuildHierarchicalToc(flatToc);
         }
         TocEmptyText.Visibility = TocRootNodes.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -386,12 +409,23 @@ public sealed partial class MainWindow
 
     private async Task RefreshAnnotationsSidebarAsync(PdfTabSession session)
     {
-        AnnotationItems.Clear();
-        if (session.DocumentHandle == IntPtr.Zero) return;
+        int gen = Interlocked.Increment(ref _annotRefreshGen);
+        if (session.DocumentHandle == IntPtr.Zero)
+        {
+            AnnotationItems.Clear();
+            return;
+        }
 
         try
         {
-            var annots = await _pdfium.GetDocumentAnnotationsAsync(session.DocumentHandle);
+            var capturedHandle = session.DocumentHandle;
+            var annots = await _pdfium.GetDocumentAnnotationsAsync(capturedHandle);
+            if (gen != _annotRefreshGen || !ReferenceEquals(session, _activePane.Session))
+            {
+                return;
+            }
+
+            AnnotationItems.Clear();
             foreach (var a in annots)
             {
                 AnnotationItems.Add(new PdfAnnotationViewItem
@@ -546,13 +580,20 @@ public sealed partial class MainWindow
 
     private async void OnRemoveSidebarAnnotationClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button btn && btn.Tag is string key)
+        try
         {
-            var item = AnnotationItems.FirstOrDefault(a => a.Key == key);
-            if (item is not null)
+            if (sender is Button btn && btn.Tag is string key)
             {
-                await _activePane.DeleteAnnotationAsync(item.PageIndex, item.Key, item.AnnotIndex);
+                var item = AnnotationItems.FirstOrDefault(a => a.Key == key);
+                if (item is not null)
+                {
+                    await _activePane.DeleteAnnotationAsync(item.PageIndex, item.Key, item.AnnotIndex);
+                }
             }
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Remove annotation failed: {ex.Message}";
         }
     }
 
@@ -622,6 +663,32 @@ public sealed partial class MainWindow
         _suppressNotesSave = false;
     }
 
+    private string? _pendingNoteFilePath;
+    private string? _pendingNoteContent;
+    private readonly object _pendingNoteLock = new();
+
+    private void FlushPendingNotesSave()
+    {
+        _notesSaveCts?.Cancel();
+        string? path;
+        string? content;
+        lock (_pendingNoteLock)
+        {
+            path = _pendingNoteFilePath;
+            content = _pendingNoteContent;
+            _pendingNoteFilePath = null;
+            _pendingNoteContent = null;
+        }
+        if (!string.IsNullOrWhiteSpace(path) && content is not null)
+        {
+            try
+            {
+                _database.SavePdfNote(path, content);
+            }
+            catch { }
+        }
+    }
+
     private void OnNotesTextChanged(object sender, TextChangedEventArgs e)
     {
         if (_suppressNotesSave || _activePane.Session is not { } session) return;
@@ -630,20 +697,36 @@ public sealed partial class MainWindow
         string content = NotesTextBox.Text ?? string.Empty;
         NotesSaveStatus.Text = "Saving...";
 
+        lock (_pendingNoteLock)
+        {
+            _pendingNoteFilePath = filePath;
+            _pendingNoteContent = content;
+        }
+
         _notesSaveCts?.Cancel();
-        _notesSaveCts?.Dispose();
         var cts = new CancellationTokenSource();
         _notesSaveCts = cts;
+        var token = cts.Token;
 
         _ = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(350, cts.Token).ConfigureAwait(false);
+                await Task.Delay(350, token).ConfigureAwait(false);
                 _database.SavePdfNote(filePath, content);
+                lock (_pendingNoteLock)
+                {
+                    if (string.Equals(_pendingNoteFilePath, filePath, StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(_pendingNoteContent, content, StringComparison.Ordinal))
+                    {
+                        _pendingNoteFilePath = null;
+                        _pendingNoteContent = null;
+                    }
+                }
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (!cts.IsCancellationRequested)
+                    if (!token.IsCancellationRequested &&
+                        string.Equals(_activePane.Session?.FilePath, filePath, StringComparison.OrdinalIgnoreCase))
                     {
                         NotesSaveStatus.Text = "Saved ✓";
                     }
@@ -652,6 +735,10 @@ public sealed partial class MainWindow
             catch (OperationCanceledException)
             {
                 // Debounced
+            }
+            finally
+            {
+                cts.Dispose();
             }
         });
     }
@@ -1372,12 +1459,19 @@ public sealed partial class MainWindow
 
     private async void OnIndexStudyVaultClick(object sender, RoutedEventArgs e)
     {
-        Directory.CreateDirectory(_database.DefaultStudyVaultRoot);
-        int queued = await _pdfIndex.EnqueueFolderAsync(_database.DefaultStudyVaultRoot, recursive: true);
-        LibrarySearchModalStatus.Text = queued > 0
-            ? $"Indexing {queued} PDF(s) in Study Vault..."
-            : "Study Vault folder has no PDFs yet.";
-        StatusText.Text = LibrarySearchModalStatus.Text;
+        try
+        {
+            Directory.CreateDirectory(_database.DefaultStudyVaultRoot);
+            int queued = await _pdfIndex.EnqueueFolderAsync(_database.DefaultStudyVaultRoot, recursive: true);
+            LibrarySearchModalStatus.Text = queued > 0
+                ? $"Indexing {queued} PDF(s) in Study Vault..."
+                : "Study Vault folder has no PDFs yet.";
+            StatusText.Text = LibrarySearchModalStatus.Text;
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Indexing failed: {ex.Message}";
+        }
     }
 
     private void OnOpenLibrarySearchClick(object sender, RoutedEventArgs e) => OpenLibrarySearchModal();
@@ -1422,15 +1516,20 @@ public sealed partial class MainWindow
         }
     }
 
+    private long _organizerThumbGen;
+    private bool _organizerBusy;
+
     private void RunLibrarySearch(string query)
     {
         _librarySearchDebounceCts?.Cancel();
-        _librarySearchDebounceCts?.Dispose();
         var cts = new CancellationTokenSource();
         _librarySearchDebounceCts = cts;
+        var token = cts.Token;
 
         if (string.IsNullOrWhiteSpace(query))
         {
+            cts.Dispose();
+            _librarySearchDebounceCts = null;
             LibrarySearchResults.Clear();
             var (files, pages) = _database.GetPdfContentIndexStats();
             LibrarySearchModalStatus.Text = $"Indexed: {files} PDF(s), {pages} pages.";
@@ -1441,13 +1540,13 @@ public sealed partial class MainWindow
         {
             try
             {
-                await Task.Delay(150, cts.Token).ConfigureAwait(false);
+                await Task.Delay(150, token).ConfigureAwait(false);
                 var hits = _database.QueryPdfContentIndex(query, 50);
-                if (cts.IsCancellationRequested) return;
+                if (token.IsCancellationRequested) return;
 
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (cts.IsCancellationRequested) return;
+                    if (!ReferenceEquals(_librarySearchDebounceCts, cts)) return;
                     LibrarySearchResults.Clear();
                     foreach (var h in hits) LibrarySearchResults.Add(h);
                     LibrarySearchModalStatus.Text = $"{LibrarySearchResults.Count} page match(es) for \"{query}\"";
@@ -1457,18 +1556,29 @@ public sealed partial class MainWindow
             {
                 // Debounced
             }
+            finally
+            {
+                cts.Dispose();
+            }
         });
     }
 
     private async void OnLibrarySearchResultClick(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is PdfContentSearchResult hit)
+        try
         {
-            LibrarySearchOverlay.Visibility = Visibility.Collapsed;
-            string? q = !string.IsNullOrWhiteSpace(LibrarySearchQueryBox.Text)
-                ? LibrarySearchQueryBox.Text.Trim()
-                : StartLibrarySearchBox.Text?.Trim();
-            await OpenPdfFilesAsync(new[] { hit.FilePath }, hit.PageIndex, q);
+            if (e.ClickedItem is PdfContentSearchResult hit)
+            {
+                LibrarySearchOverlay.Visibility = Visibility.Collapsed;
+                string? q = !string.IsNullOrWhiteSpace(LibrarySearchQueryBox.Text)
+                    ? LibrarySearchQueryBox.Text.Trim()
+                    : StartLibrarySearchBox.Text?.Trim();
+                await OpenPdfFilesAsync(new[] { hit.FilePath }, hit.PageIndex, q);
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Could not open search result: {ex.Message}";
         }
     }
 
@@ -1480,6 +1590,7 @@ public sealed partial class MainWindow
     {
         if (_activePane.Session is not { DocumentHandle: not 0 } session) return;
 
+        Interlocked.Increment(ref _organizerThumbGen);
         OrganizerItems.Clear();
         for (int i = 0; i < session.TotalPages; i++)
         {
@@ -1516,6 +1627,7 @@ public sealed partial class MainWindow
 
         if (args.InRecycleQueue)
         {
+            img.Tag = null;
             img.Source = null;
             img.Visibility = Visibility.Collapsed;
             icon.Visibility = Visibility.Visible;
@@ -1524,6 +1636,7 @@ public sealed partial class MainWindow
 
         if (args.Item is PageOrganizerItem && args.Phase == 0)
         {
+            img.Tag = null;
             img.Source = null;
             img.Visibility = Visibility.Collapsed;
             icon.Visibility = Visibility.Visible;
@@ -1531,16 +1644,27 @@ public sealed partial class MainWindow
         }
         else if (args.Phase >= 1 && args.Item is PageOrganizerItem pageItem && _activePane.Session is { DocumentHandle: not 0 } session)
         {
-            _ = LoadOrganizerThumbAsync(session.FilePath, session.DocumentHandle, pageItem.OriginalPageIndex, img, icon);
+            long gen = Interlocked.Read(ref _organizerThumbGen);
+            string tag = $"{gen}:{session.DocumentHandle}:{pageItem.OriginalPageIndex}";
+            img.Tag = tag;
+            _ = LoadOrganizerThumbAsync(gen, tag, session, session.FilePath, session.DocumentHandle, pageItem.OriginalPageIndex, img, icon);
         }
     }
 
-    private async Task LoadOrganizerThumbAsync(string filePath, IntPtr docHandle, int pageIndex, Image img, FontIcon icon)
+    private async Task LoadOrganizerThumbAsync(long gen, string expectedTag, PdfTabSession session, string filePath, IntPtr docHandle, int pageIndex, Image img, FontIcon icon)
     {
         try
         {
             using var rendered = await _pdfium.RenderSidebarThumbnailAsync(filePath, docHandle, pageIndex, 110, _settings.ReadingMode);
             if (rendered is null) return;
+
+            if (Interlocked.Read(ref _organizerThumbGen) != gen ||
+                !ReferenceEquals(_activePane.Session, session) ||
+                session.DocumentHandle != docHandle ||
+                !string.Equals(img.Tag as string, expectedTag, StringComparison.Ordinal))
+            {
+                return;
+            }
 
             var wb = new WriteableBitmap(rendered.Width, rendered.Height);
             using (var s = wb.PixelBuffer.AsStream())
@@ -1548,6 +1672,11 @@ public sealed partial class MainWindow
                 s.Write(rendered.Pixels);
             }
             wb.Invalidate();
+
+            if (!string.Equals(img.Tag as string, expectedTag, StringComparison.Ordinal))
+            {
+                return;
+            }
 
             img.Source = wb;
             img.Visibility = Visibility.Visible;
@@ -1593,61 +1722,104 @@ public sealed partial class MainWindow
 
     private async void OnOrganizerApplyReorderClick(object sender, RoutedEventArgs e)
     {
+        if (_organizerBusy) return;
         if (_activePane.Session is not { DocumentHandle: not 0 } session) return;
 
-        var newOrder = OrganizerItems.Select(x => x.OriginalPageIndex).ToList();
-        var oldHandle = session.DocumentHandle;
-        var (newHandle, count) = await _pdfium.ReorderPagesAsync(oldHandle, newOrder);
-        if (newHandle == IntPtr.Zero)
+        _organizerBusy = true;
+        try
         {
-            StatusText.Text = "Reorder failed.";
-            return;
+            var newOrder = OrganizerItems.Select(x => x.OriginalPageIndex).ToList();
+            var oldHandle = session.DocumentHandle;
+            var (newHandle, count) = await _pdfium.ReorderPagesAsync(oldHandle, newOrder);
+            if (newHandle == IntPtr.Zero || count <= 0)
+            {
+                if (newHandle != IntPtr.Zero) await _pdfium.CloseDocumentAsync(newHandle);
+                StatusText.Text = "Reorder failed.";
+                return;
+            }
+
+            bool boundPrimary = ReferenceEquals(PrimaryPdfPane.Session, session);
+            bool boundSecondary = ReferenceEquals(SecondaryPdfPane.Session, session);
+            if (boundPrimary) PrimaryPdfPane.ClearDocument();
+            if (boundSecondary) SecondaryPdfPane.ClearDocument();
+
+            session.DocumentHandle = IntPtr.Zero;
+            await _pdfium.CloseDocumentAsync(oldHandle);
+
+            session.DocumentHandle = newHandle;
+            session.TotalPages = count;
+            session.CurrentPageIndex = 0;
+            session.ScrollOffsetY = 0;
+            session.ScrollOffsetRatio = 0;
+            session.IsDirty = true;
+            session.UndoStack.Clear();
+            session.RedoStack.Clear();
+            _pdfium.ClearThumbnailCache();
+
+            if (boundPrimary) await PrimaryPdfPane.LoadSessionAsync(session, _settings.ReadingMode);
+            if (boundSecondary) await SecondaryPdfPane.LoadSessionAsync(session, _settings.ReadingMode);
+            if (ReferenceEquals(_activePane.Session, session))
+            {
+                await RefreshSidebarForSessionAsync(session);
+                SyncToolbarFromActivePane();
+            }
+            PageOrganizerOverlay.Visibility = Visibility.Collapsed;
+            StatusText.Text = $"Reordered {count} pages (unsaved — Ctrl+S to save)";
         }
-
-        _activePane.ClearDocument();
-        await _pdfium.CloseDocumentAsync(oldHandle);
-
-        session.DocumentHandle = newHandle;
-        session.TotalPages = count;
-        session.CurrentPageIndex = 0;
-        session.ScrollOffsetY = 0;
-        session.ScrollOffsetRatio = 0;
-        session.IsDirty = true;
-        session.UndoStack.Clear();
-        session.RedoStack.Clear();
-        _pdfium.ClearThumbnailCache();
-
-        await _activePane.LoadSessionAsync(session, _settings.ReadingMode);
-        await RefreshSidebarForSessionAsync(session);
-        SyncToolbarFromActivePane();
-        PageOrganizerOverlay.Visibility = Visibility.Collapsed;
-        StatusText.Text = $"Reordered {count} pages (unsaved — Ctrl+S to save)";
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Reorder failed: {ex.Message}";
+        }
+        finally
+        {
+            _organizerBusy = false;
+        }
     }
 
-    private async void OnOrganizerRotateCcwClick(object sender, RoutedEventArgs e) => await RotateOrganizerSelectedAsync(-1);
-    private async void OnOrganizerRotateCwClick(object sender, RoutedEventArgs e) => await RotateOrganizerSelectedAsync(+1);
+    private async void OnOrganizerRotateCcwClick(object sender, RoutedEventArgs e)
+    {
+        try { await RotateOrganizerSelectedAsync(-1); }
+        catch (Exception ex) { StatusText.Text = $"Rotate failed: {ex.Message}"; }
+    }
+
+    private async void OnOrganizerRotateCwClick(object sender, RoutedEventArgs e)
+    {
+        try { await RotateOrganizerSelectedAsync(+1); }
+        catch (Exception ex) { StatusText.Text = $"Rotate failed: {ex.Message}"; }
+    }
 
     private async Task RotateOrganizerSelectedAsync(int deltaQuarters)
     {
+        if (_organizerBusy) return;
         if (_activePane.Session is not { DocumentHandle: not 0 } session) return;
 
         var selected = OrganizerItems.Where(x => x.IsSelected == true).ToList();
         if (selected.Count == 0) return;
 
-        foreach (var item in selected)
+        _organizerBusy = true;
+        try
         {
-            var (w, h) = await _pdfium.RotatePageAsync(session.DocumentHandle, item.OriginalPageIndex, deltaQuarters);
-            _activePane.RefreshPageSlotSize(item.OriginalPageIndex, w, h);
-        }
+            foreach (var item in selected)
+            {
+                var (w, h) = await _pdfium.RotatePageAsync(session.DocumentHandle, item.OriginalPageIndex, deltaQuarters);
+                if (ReferenceEquals(PrimaryPdfPane.Session, session)) PrimaryPdfPane.RefreshPageSlotSize(item.OriginalPageIndex, w, h);
+                if (ReferenceEquals(SecondaryPdfPane.Session, session)) SecondaryPdfPane.RefreshPageSlotSize(item.OriginalPageIndex, w, h);
+            }
 
-        session.IsDirty = true;
-        _pdfium.ClearThumbnailCache();
-        OnOpenPageOrganizerClick(this, new RoutedEventArgs());
-        StatusText.Text = $"Rotated {selected.Count} page(s)";
+            session.IsDirty = true;
+            _pdfium.ClearThumbnailCache();
+            OnOpenPageOrganizerClick(this, new RoutedEventArgs());
+            StatusText.Text = $"Rotated {selected.Count} page(s)";
+        }
+        finally
+        {
+            _organizerBusy = false;
+        }
     }
 
     private async void OnOrganizerDeleteClick(object sender, RoutedEventArgs e)
     {
+        if (_organizerBusy) return;
         if (_activePane.Session is not { DocumentHandle: not 0 } session) return;
 
         var selectedIndices = OrganizerItems.Where(x => x.IsSelected == true).Select(x => x.OriginalPageIndex).ToList();
@@ -1659,25 +1831,49 @@ public sealed partial class MainWindow
             return;
         }
 
-        int remaining = await _pdfium.DeletePagesAsync(session.DocumentHandle, selectedIndices);
-        session.TotalPages = remaining;
-        session.CurrentPageIndex = Math.Clamp(session.CurrentPageIndex, 0, Math.Max(0, remaining - 1));
-        session.IsDirty = true;
-        session.UndoStack.Clear();
-        session.RedoStack.Clear();
-        _pdfium.ClearThumbnailCache();
+        _organizerBusy = true;
+        try
+        {
+            int remaining = await _pdfium.DeletePagesAsync(session.DocumentHandle, selectedIndices);
+            if (remaining <= 0)
+            {
+                StatusText.Text = "Page deletion failed.";
+                return;
+            }
 
-        await _activePane.LoadSessionAsync(session, _settings.ReadingMode);
-        await RefreshSidebarForSessionAsync(session);
-        SyncToolbarFromActivePane();
-        OnOpenPageOrganizerClick(this, new RoutedEventArgs());
-        StatusText.Text = $"Deleted {selectedIndices.Count} page(s) — {remaining} remaining";
+            session.TotalPages = remaining;
+            session.CurrentPageIndex = Math.Clamp(session.CurrentPageIndex, 0, Math.Max(0, remaining - 1));
+            session.IsDirty = true;
+            session.UndoStack.Clear();
+            session.RedoStack.Clear();
+            _pdfium.ClearThumbnailCache();
+
+            if (ReferenceEquals(PrimaryPdfPane.Session, session)) await PrimaryPdfPane.LoadSessionAsync(session, _settings.ReadingMode);
+            if (ReferenceEquals(SecondaryPdfPane.Session, session)) await SecondaryPdfPane.LoadSessionAsync(session, _settings.ReadingMode);
+            if (ReferenceEquals(_activePane.Session, session))
+            {
+                await RefreshSidebarForSessionAsync(session);
+                SyncToolbarFromActivePane();
+            }
+            OnOpenPageOrganizerClick(this, new RoutedEventArgs());
+            StatusText.Text = $"Deleted {selectedIndices.Count} page(s) — {remaining} remaining";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Delete pages failed: {ex.Message}";
+        }
+        finally
+        {
+            _organizerBusy = false;
+        }
     }
 
     private async void OnOrganizerMergePdfClick(object sender, RoutedEventArgs e)
     {
+        if (_organizerBusy) return;
         if (_activePane.Session is not { DocumentHandle: not 0 } session) return;
 
+        _organizerBusy = true;
         try
         {
             var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
@@ -1689,14 +1885,25 @@ public sealed partial class MainWindow
 
             int insertAt = OrganizerItems.LastOrDefault(x => x.IsSelected == true)?.OriginalPageIndex + 1 ?? session.TotalPages;
             int newTotal = await _pdfium.MergeExternalPdfAsync(session.DocumentHandle, file.Path, insertAt);
+            if (newTotal <= 0)
+            {
+                StatusText.Text = $"Merge failed: no pages added from {file.Name}";
+                return;
+            }
 
             session.TotalPages = newTotal;
             session.IsDirty = true;
+            session.UndoStack.Clear();
+            session.RedoStack.Clear();
             _pdfium.ClearThumbnailCache();
 
-            await _activePane.LoadSessionAsync(session, _settings.ReadingMode);
-            await RefreshSidebarForSessionAsync(session);
-            SyncToolbarFromActivePane();
+            if (ReferenceEquals(PrimaryPdfPane.Session, session)) await PrimaryPdfPane.LoadSessionAsync(session, _settings.ReadingMode);
+            if (ReferenceEquals(SecondaryPdfPane.Session, session)) await SecondaryPdfPane.LoadSessionAsync(session, _settings.ReadingMode);
+            if (ReferenceEquals(_activePane.Session, session))
+            {
+                await RefreshSidebarForSessionAsync(session);
+                SyncToolbarFromActivePane();
+            }
             OnOpenPageOrganizerClick(this, new RoutedEventArgs());
             StatusText.Text = $"Merged {file.Name} ({newTotal} pages total)";
         }
@@ -1704,12 +1911,18 @@ public sealed partial class MainWindow
         {
             StatusText.Text = $"Merge failed: {ex.Message}";
         }
+        finally
+        {
+            _organizerBusy = false;
+        }
     }
 
     private async void OnOrganizerExtractClick(object sender, RoutedEventArgs e)
     {
+        if (_organizerBusy) return;
         if (_activePane.Session is not { DocumentHandle: not 0 } session) return;
 
+        _organizerBusy = true;
         try
         {
             string range = ExtractRangeBox.Text?.Trim() ?? string.Empty;
@@ -1739,12 +1952,23 @@ public sealed partial class MainWindow
             var destFile = await picker.PickSaveFileAsync();
             if (destFile is null) return;
 
-            int extractedCount = await _pdfium.ExtractPagesToFileAsync(session.DocumentHandle, range, destFile.Path);
+            string destFull = Path.GetFullPath(destFile.Path);
+            if (Tabs.Any(t => string.Equals(Path.GetFullPath(t.FilePath), destFull, StringComparison.OrdinalIgnoreCase)))
+            {
+                StatusText.Text = "Cannot extract over a currently open PDF tab. Choose a different file name.";
+                return;
+            }
+
+            int extractedCount = await _pdfium.ExtractPagesToFileAsync(session.DocumentHandle, range, destFull);
             StatusText.Text = $"Extracted {extractedCount} page(s) to {destFile.Name}";
         }
         catch (Exception ex)
         {
             StatusText.Text = $"Extract failed: {ex.Message}";
+        }
+        finally
+        {
+            _organizerBusy = false;
         }
     }
 }

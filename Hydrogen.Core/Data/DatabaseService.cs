@@ -27,7 +27,8 @@ public sealed class DatabaseService
 
     private readonly string _connectionString;
     private readonly object _writeLock = new();
-    private bool _fts5Available = true;
+    private volatile bool _spotlightFts5 = true;
+    private volatile bool _pdfContentFts5 = true;
 
     public DatabaseService(string? customDbPath = null)
     {
@@ -67,6 +68,12 @@ public sealed class DatabaseService
         lock (_writeLock)
         {
             using var connection = OpenConfiguredConnection();
+            using (var walCmd = connection.CreateCommand())
+            {
+                walCmd.CommandText = "PRAGMA journal_mode = WAL;";
+                walCmd.ExecuteNonQuery();
+            }
+
             using (var cmd = connection.CreateCommand())
             {
                 cmd.CommandText = """
@@ -79,7 +86,7 @@ public sealed class DatabaseService
                     CREATE TABLE IF NOT EXISTS PinnedFolders (
                         Id INTEGER PRIMARY KEY AUTOINCREMENT,
                         DisplayName TEXT NOT NULL,
-                        Path TEXT NOT NULL UNIQUE,
+                        Path TEXT NOT NULL UNIQUE COLLATE NOCASE,
                         SortOrder INTEGER NOT NULL DEFAULT 0,
                         CreatedUtc TEXT NOT NULL
                     );
@@ -98,7 +105,7 @@ public sealed class DatabaseService
 
                     CREATE TABLE IF NOT EXISTS AutoWatchSources (
                         Id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        FolderPath TEXT NOT NULL UNIQUE,
+                        FolderPath TEXT NOT NULL UNIQUE COLLATE NOCASE,
                         IsEnabled INTEGER NOT NULL DEFAULT 1,
                         CreatedUtc TEXT NOT NULL
                     );
@@ -114,21 +121,21 @@ public sealed class DatabaseService
 
                     CREATE TABLE IF NOT EXISTS FileTags (
                         Id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        FilePath TEXT NOT NULL,
-                        TagName TEXT NOT NULL,
+                        FilePath TEXT NOT NULL COLLATE NOCASE,
+                        TagName TEXT NOT NULL COLLATE NOCASE,
                         ColorHex TEXT,
                         CreatedUtc TEXT NOT NULL,
                         UNIQUE(FilePath, TagName)
                     );
 
                     CREATE TABLE IF NOT EXISTS FileNotes (
-                        FilePath TEXT PRIMARY KEY NOT NULL,
+                        FilePath TEXT PRIMARY KEY NOT NULL COLLATE NOCASE,
                         NoteText TEXT NOT NULL,
                         UpdatedUtc TEXT NOT NULL
                     );
 
                     CREATE TABLE IF NOT EXISTS PdfReadingState (
-                        FilePath TEXT PRIMARY KEY NOT NULL,
+                        FilePath TEXT PRIMARY KEY NOT NULL COLLATE NOCASE,
                         LastPageIndex INTEGER NOT NULL DEFAULT 0,
                         ZoomPercent INTEGER NOT NULL DEFAULT 100,
                         ZoomMode TEXT NOT NULL DEFAULT 'FitWidth',
@@ -140,7 +147,7 @@ public sealed class DatabaseService
 
                     CREATE TABLE IF NOT EXISTS PdfBookmarks (
                         Id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        FilePath TEXT NOT NULL,
+                        FilePath TEXT NOT NULL COLLATE NOCASE,
                         PageIndex INTEGER NOT NULL,
                         Title TEXT NOT NULL,
                         CreatedUtc TEXT NOT NULL,
@@ -148,7 +155,7 @@ public sealed class DatabaseService
                     );
 
                     CREATE TABLE IF NOT EXISTS PdfIndexedFiles (
-                        FilePath TEXT PRIMARY KEY NOT NULL,
+                        FilePath TEXT PRIMARY KEY NOT NULL COLLATE NOCASE,
                         LastWriteUtc TEXT NOT NULL,
                         PageCount INTEGER NOT NULL DEFAULT 0,
                         IndexedUtc TEXT NOT NULL
@@ -165,7 +172,7 @@ public sealed class DatabaseService
                     );
 
                     CREATE TABLE IF NOT EXISTS PdfNotes (
-                        FilePath TEXT PRIMARY KEY NOT NULL,
+                        FilePath TEXT PRIMARY KEY NOT NULL COLLATE NOCASE,
                         Content TEXT NOT NULL,
                         UpdatedUtc TEXT NOT NULL
                     );
@@ -181,53 +188,72 @@ public sealed class DatabaseService
         }
     }
 
-    private static void EnsurePdfReadingStateColumns(SqliteConnection connection)
+    private static void TryAddColumn(SqliteConnection connection, string table, string column, string definition)
     {
-        var cols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        using (var infoCmd = connection.CreateCommand())
+        try
         {
-            infoCmd.CommandText = "PRAGMA table_info(PdfReadingState);";
-            using var reader = infoCmd.ExecuteReader();
-            while (reader.Read())
+            using var begin = connection.CreateCommand();
+            begin.CommandText = "BEGIN IMMEDIATE;";
+            begin.ExecuteNonQuery();
+
+            var cols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var infoCmd = connection.CreateCommand())
             {
-                cols.Add(reader.GetString(1));
+                infoCmd.CommandText = $"PRAGMA table_info({table});";
+                using var reader = infoCmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    cols.Add(reader.GetString(1));
+                }
+            }
+
+            if (!cols.Contains(column))
+            {
+                using var alter = connection.CreateCommand();
+                alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {definition};";
+                alter.ExecuteNonQuery();
+            }
+
+            using var commit = connection.CreateCommand();
+            commit.CommandText = "COMMIT;";
+            commit.ExecuteNonQuery();
+        }
+        catch (SqliteException ex)
+        {
+            try
+            {
+                using var rollback = connection.CreateCommand();
+                rollback.CommandText = "ROLLBACK;";
+                rollback.ExecuteNonQuery();
+            }
+            catch { }
+
+            // Tolerate concurrent startup adding the same column
+            if (!ex.Message.Contains("duplicate column name", StringComparison.OrdinalIgnoreCase))
+            {
+                throw;
             }
         }
+    }
 
-        if (!cols.Contains("ScrollOffsetRatio"))
-        {
-            using var alter = connection.CreateCommand();
-            alter.CommandText = "ALTER TABLE PdfReadingState ADD COLUMN ScrollOffsetRatio REAL NOT NULL DEFAULT 0;";
-            alter.ExecuteNonQuery();
-        }
+    private static void EnsurePdfReadingStateColumns(SqliteConnection connection)
+    {
+        TryAddColumn(connection, "PdfReadingState", "ScrollOffsetRatio", "REAL NOT NULL DEFAULT 0");
     }
 
     private static void EnsureAutoWatchRuleColumns(SqliteConnection connection)
     {
-        var cols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        using (var infoCmd = connection.CreateCommand())
-        {
-            infoCmd.CommandText = "PRAGMA table_info(AutoWatchRules);";
-            using var reader = infoCmd.ExecuteReader();
-            while (reader.Read())
-            {
-                cols.Add(reader.GetString(1));
-            }
-        }
+        TryAddColumn(connection, "AutoWatchRules", "RuleName", "TEXT NOT NULL DEFAULT ''");
+        TryAddColumn(connection, "AutoWatchRules", "SortOrder", "INTEGER NOT NULL DEFAULT 0");
+    }
 
-        if (!cols.Contains("RuleName"))
-        {
-            using var alter = connection.CreateCommand();
-            alter.CommandText = "ALTER TABLE AutoWatchRules ADD COLUMN RuleName TEXT NOT NULL DEFAULT '';";
-            alter.ExecuteNonQuery();
-        }
-
-        if (!cols.Contains("SortOrder"))
-        {
-            using var alter = connection.CreateCommand();
-            alter.CommandText = "ALTER TABLE AutoWatchRules ADD COLUMN SortOrder INTEGER NOT NULL DEFAULT 0;";
-            alter.ExecuteNonQuery();
-        }
+    private static bool IsTableFts5(SqliteConnection connection, string tableName)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = $name;";
+        cmd.Parameters.AddWithValue("$name", tableName);
+        var sql = cmd.ExecuteScalar() as string;
+        return sql is not null && sql.Contains("USING fts5", StringComparison.OrdinalIgnoreCase);
     }
 
     private void EnsureSpotlightIndexTable(SqliteConnection connection)
@@ -245,16 +271,16 @@ public sealed class DatabaseService
                 );
                 """;
             cmd.ExecuteNonQuery();
-            _fts5Available = true;
+            _spotlightFts5 = IsTableFts5(connection, "SpotlightIndex");
         }
-        catch
+        catch (SqliteException ex) when (ex.Message.Contains("fts5", StringComparison.OrdinalIgnoreCase) || ex.SqliteErrorCode == 1)
         {
-            _fts5Available = false;
+            _spotlightFts5 = false;
             using var cmd = connection.CreateCommand();
             cmd.CommandText = """
                 CREATE TABLE IF NOT EXISTS SpotlightIndex (
                     FileName TEXT NOT NULL,
-                    FullPath TEXT PRIMARY KEY NOT NULL,
+                    FullPath TEXT PRIMARY KEY NOT NULL COLLATE NOCASE,
                     VaultName TEXT NOT NULL,
                     Kind TEXT NOT NULL,
                     SizeBytes INTEGER NOT NULL
@@ -278,13 +304,15 @@ public sealed class DatabaseService
                 );
                 """;
             cmd.ExecuteNonQuery();
+            _pdfContentFts5 = IsTableFts5(connection, "PdfContentIndex");
         }
-        catch
+        catch (SqliteException ex) when (ex.Message.Contains("fts5", StringComparison.OrdinalIgnoreCase) || ex.SqliteErrorCode == 1)
         {
+            _pdfContentFts5 = false;
             using var cmd = connection.CreateCommand();
             cmd.CommandText = """
                 CREATE TABLE IF NOT EXISTS PdfContentIndex (
-                    FilePath TEXT NOT NULL,
+                    FilePath TEXT NOT NULL COLLATE NOCASE,
                     FileName TEXT NOT NULL,
                     PageIndex INTEGER NOT NULL,
                     PageText TEXT NOT NULL,
@@ -570,12 +598,22 @@ public sealed class DatabaseService
             return;
         }
 
+        string normalized;
+        try
+        {
+            normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        }
+        catch
+        {
+            normalized = path.TrimEnd('\\', '/');
+        }
+
         lock (_writeLock)
         {
             using var connection = OpenConfiguredConnection();
             using var cmd = connection.CreateCommand();
             cmd.CommandText = "DELETE FROM PinnedFolders WHERE Path = $path COLLATE NOCASE;";
-            cmd.Parameters.AddWithValue("$path", path);
+            cmd.Parameters.AddWithValue("$path", normalized);
             cmd.ExecuteNonQuery();
         }
     }
@@ -587,7 +625,18 @@ public sealed class DatabaseService
             return;
         }
 
-        var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(newPath));
+        string normalized;
+        string normalizedOld;
+        try
+        {
+            normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(newPath));
+            normalizedOld = Path.TrimEndingDirectorySeparator(Path.GetFullPath(oldPath));
+        }
+        catch
+        {
+            return;
+        }
+
         var name = Path.GetFileName(normalized) is { Length: > 0 } leaf ? leaf : normalized;
 
         lock (_writeLock)
@@ -597,7 +646,7 @@ public sealed class DatabaseService
             cmd.CommandText = "UPDATE PinnedFolders SET Path = $newPath, DisplayName = $name WHERE Path = $oldPath COLLATE NOCASE;";
             cmd.Parameters.AddWithValue("$newPath", normalized);
             cmd.Parameters.AddWithValue("$name", name);
-            cmd.Parameters.AddWithValue("$oldPath", Path.TrimEndingDirectorySeparator(Path.GetFullPath(oldPath)));
+            cmd.Parameters.AddWithValue("$oldPath", normalizedOld);
             cmd.ExecuteNonQuery();
         }
     }
@@ -940,94 +989,144 @@ public sealed class DatabaseService
     public Dictionary<string, List<FileTagEntry>> GetTagsMapForPaths(IEnumerable<string> paths)
     {
         var map = new Dictionary<string, List<FileTagEntry>>(StringComparer.OrdinalIgnoreCase);
-        using var connection = OpenConfiguredConnection();
-        using var cmd = connection.CreateCommand();
-        cmd.CommandText = "SELECT Id, FilePath, TagName, ColorHex, CreatedUtc FROM FileTags;";
-
-        var wanted = new HashSet<string>(paths, StringComparer.OrdinalIgnoreCase);
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
+        var wantedList = paths
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (wantedList.Count == 0)
         {
-            var fp = reader.GetString(1);
-            if (!wanted.Contains(fp))
+            return map;
+        }
+
+        using var connection = OpenConfiguredConnection();
+        const int ChunkSize = 400;
+        for (int offset = 0; offset < wantedList.Count; offset += ChunkSize)
+        {
+            int count = Math.Min(ChunkSize, wantedList.Count - offset);
+            using var cmd = connection.CreateCommand();
+            var paramNames = new string[count];
+            for (int i = 0; i < count; i++)
             {
-                continue;
+                string pname = $"$p{i}";
+                paramNames[i] = pname;
+                cmd.Parameters.AddWithValue(pname, wantedList[offset + i]);
             }
-            if (!map.TryGetValue(fp, out var list))
+
+            cmd.CommandText = $"SELECT Id, FilePath, TagName, ColorHex, CreatedUtc FROM FileTags WHERE FilePath COLLATE NOCASE IN ({string.Join(", ", paramNames)});";
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
             {
-                list = new List<FileTagEntry>();
-                map[fp] = list;
+                var fp = reader.GetString(1);
+                if (!map.TryGetValue(fp, out var list))
+                {
+                    list = new List<FileTagEntry>();
+                    map[fp] = list;
+                }
+                list.Add(new FileTagEntry
+                {
+                    Id = reader.GetInt64(0),
+                    FilePath = fp,
+                    TagName = reader.GetString(2),
+                    ColorHex = reader.IsDBNull(3) ? "#60A5FA" : reader.GetString(3),
+                    CreatedUtc = reader.GetString(4)
+                });
             }
-            list.Add(new FileTagEntry
-            {
-                Id = reader.GetInt64(0),
-                FilePath = fp,
-                TagName = reader.GetString(2),
-                ColorHex = reader.IsDBNull(3) ? "#60A5FA" : reader.GetString(3),
-                CreatedUtc = reader.GetString(4)
-            });
         }
         return map;
     }
 
     public void ToggleFileTag(string filePath, string tagName, string colorHex)
     {
+        if (string.IsNullOrWhiteSpace(filePath) || string.IsNullOrWhiteSpace(tagName)) return;
+
         lock (_writeLock)
         {
             using var connection = OpenConfiguredConnection();
-            using var check = connection.CreateCommand();
-            check.CommandText = "SELECT Id FROM FileTags WHERE FilePath = $path COLLATE NOCASE AND TagName = $tag COLLATE NOCASE;";
-            check.Parameters.AddWithValue("$path", filePath);
-            check.Parameters.AddWithValue("$tag", tagName);
-            var existing = check.ExecuteScalar();
+            using var begin = connection.CreateCommand();
+            begin.CommandText = "BEGIN IMMEDIATE;";
+            begin.ExecuteNonQuery();
 
-            if (existing is not null && existing != DBNull.Value)
+            try
             {
-                using var del = connection.CreateCommand();
-                del.CommandText = "DELETE FROM FileTags WHERE Id = $id;";
-                del.Parameters.AddWithValue("$id", Convert.ToInt64(existing));
-                del.ExecuteNonQuery();
+                int deleted;
+                using (var del = connection.CreateCommand())
+                {
+                    del.CommandText = "DELETE FROM FileTags WHERE FilePath = $path COLLATE NOCASE AND TagName = $tag COLLATE NOCASE;";
+                    del.Parameters.AddWithValue("$path", filePath);
+                    del.Parameters.AddWithValue("$tag", tagName);
+                    deleted = del.ExecuteNonQuery();
+                }
+
+                if (deleted == 0)
+                {
+                    using var ins = connection.CreateCommand();
+                    ins.CommandText = """
+                        INSERT INTO FileTags (FilePath, TagName, ColorHex, CreatedUtc)
+                        VALUES ($path, $tag, $color, $created);
+                        """;
+                    ins.Parameters.AddWithValue("$path", filePath);
+                    ins.Parameters.AddWithValue("$tag", tagName);
+                    ins.Parameters.AddWithValue("$color", colorHex);
+                    ins.Parameters.AddWithValue("$created", DateTime.UtcNow.ToString("O"));
+                    ins.ExecuteNonQuery();
+                }
+
+                using var commit = connection.CreateCommand();
+                commit.CommandText = "COMMIT;";
+                commit.ExecuteNonQuery();
             }
-            else
+            catch
             {
-                using var ins = connection.CreateCommand();
-                ins.CommandText = """
-                    INSERT INTO FileTags (FilePath, TagName, ColorHex, CreatedUtc)
-                    VALUES ($path, $tag, $color, $created);
-                    """;
-                ins.Parameters.AddWithValue("$path", filePath);
-                ins.Parameters.AddWithValue("$tag", tagName);
-                ins.Parameters.AddWithValue("$color", colorHex);
-                ins.Parameters.AddWithValue("$created", DateTime.UtcNow.ToString("O"));
-                ins.ExecuteNonQuery();
+                try
+                {
+                    using var rollback = connection.CreateCommand();
+                    rollback.CommandText = "ROLLBACK;";
+                    rollback.ExecuteNonQuery();
+                }
+                catch { }
+                throw;
             }
         }
     }
 
     public void UpdateTagAndNotePath(string oldPath, string newPath)
     {
+        if (string.IsNullOrWhiteSpace(oldPath) || string.IsNullOrWhiteSpace(newPath)) return;
+
         lock (_writeLock)
         {
             using var connection = OpenConfiguredConnection();
             using var tx = connection.BeginTransaction();
 
-            using (var tagCmd = connection.CreateCommand())
+            void Exec(string sql)
             {
-                tagCmd.Transaction = tx;
-                tagCmd.CommandText = "UPDATE OR IGNORE FileTags SET FilePath = $new WHERE FilePath = $old COLLATE NOCASE;";
-                tagCmd.Parameters.AddWithValue("$new", newPath);
-                tagCmd.Parameters.AddWithValue("$old", oldPath);
-                tagCmd.ExecuteNonQuery();
+                using var cmd = connection.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = sql;
+                cmd.Parameters.AddWithValue("$new", newPath);
+                cmd.Parameters.AddWithValue("$old", oldPath);
+                cmd.ExecuteNonQuery();
             }
 
-            using (var noteCmd = connection.CreateCommand())
-            {
-                noteCmd.Transaction = tx;
-                noteCmd.CommandText = "UPDATE OR IGNORE FileNotes SET FilePath = $new WHERE FilePath = $old COLLATE NOCASE;";
-                noteCmd.Parameters.AddWithValue("$new", newPath);
-                noteCmd.Parameters.AddWithValue("$old", oldPath);
-                noteCmd.ExecuteNonQuery();
-            }
+            Exec("UPDATE OR IGNORE FileTags SET FilePath = $new WHERE FilePath = $old COLLATE NOCASE;");
+            Exec("DELETE FROM FileTags WHERE FilePath = $old COLLATE NOCASE;");
+
+            Exec("UPDATE OR IGNORE FileNotes SET FilePath = $new WHERE FilePath = $old COLLATE NOCASE;");
+            Exec("DELETE FROM FileNotes WHERE FilePath = $old COLLATE NOCASE;");
+
+            Exec("UPDATE OR IGNORE PdfReadingState SET FilePath = $new WHERE FilePath = $old COLLATE NOCASE;");
+            Exec("DELETE FROM PdfReadingState WHERE FilePath = $old COLLATE NOCASE;");
+
+            Exec("UPDATE OR IGNORE PdfBookmarks SET FilePath = $new WHERE FilePath = $old COLLATE NOCASE;");
+            Exec("DELETE FROM PdfBookmarks WHERE FilePath = $old COLLATE NOCASE;");
+
+            Exec("UPDATE OR IGNORE PdfNotes SET FilePath = $new WHERE FilePath = $old COLLATE NOCASE;");
+            Exec("DELETE FROM PdfNotes WHERE FilePath = $old COLLATE NOCASE;");
+
+            Exec("UPDATE OR IGNORE PdfIndexedFiles SET FilePath = $new WHERE FilePath = $old COLLATE NOCASE;");
+            Exec("DELETE FROM PdfIndexedFiles WHERE FilePath = $old COLLATE NOCASE;");
+
+            Exec("UPDATE PdfContentIndex SET FilePath = $new WHERE FilePath = $old COLLATE NOCASE;");
 
             tx.Commit();
         }
@@ -1108,20 +1207,26 @@ public sealed class DatabaseService
         }
     }
 
+    private static string EscapeLikePattern(string input) =>
+        input.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
+
     public IReadOnlyList<SpotlightSearchResult> QuerySpotlightIndex(string query, int limit = 40)
     {
         var results = new List<SpotlightSearchResult>();
-        if (string.IsNullOrWhiteSpace(query))
+        if (string.IsNullOrWhiteSpace(query) || limit <= 0)
         {
             return results;
         }
+        int safeLimit = Math.Clamp(limit, 1, 200);
 
         using var connection = OpenConfiguredConnection();
         using var cmd = connection.CreateCommand();
 
-        if (_fts5Available)
+        if (_spotlightFts5)
         {
-            var tokens = query.Split(new[] { ' ', '\t', '-', '_', '.' }, StringSplitOptions.RemoveEmptyEntries);
+            var tokens = query.Split(new[] { ' ', '\t', '-', '_', '.' }, StringSplitOptions.RemoveEmptyEntries)
+                .Take(16)
+                .ToArray();
             if (tokens.Length == 0)
             {
                 return results;
@@ -1135,18 +1240,18 @@ public sealed class DatabaseService
                 LIMIT $limit;
                 """;
             cmd.Parameters.AddWithValue("$q", ftsQuery);
-            cmd.Parameters.AddWithValue("$limit", limit);
+            cmd.Parameters.AddWithValue("$limit", safeLimit);
         }
         else
         {
             cmd.CommandText = """
                 SELECT FileName, FullPath, VaultName, Kind, SizeBytes
                 FROM SpotlightIndex
-                WHERE FileName LIKE $q COLLATE NOCASE
+                WHERE FileName LIKE $q ESCAPE '\' COLLATE NOCASE
                 LIMIT $limit;
                 """;
-            cmd.Parameters.AddWithValue("$q", $"%{query.Trim()}%");
-            cmd.Parameters.AddWithValue("$limit", limit);
+            cmd.Parameters.AddWithValue("$q", $"%{EscapeLikePattern(query.Trim())}%");
+            cmd.Parameters.AddWithValue("$limit", safeLimit);
         }
 
         try
@@ -1166,7 +1271,7 @@ public sealed class DatabaseService
                 });
             }
         }
-        catch
+        catch (SqliteException)
         {
             // Ignore malformed FTS token edge cases
         }
@@ -1194,16 +1299,21 @@ public sealed class DatabaseService
         using var reader = cmd.ExecuteReader();
         if (reader.Read())
         {
-            Enum.TryParse<PdfZoomMode>(reader.GetString(3), true, out var zoomMode);
+            if (!Enum.TryParse<PdfZoomMode>(reader.GetString(3), true, out var zoomMode) || !Enum.IsDefined(zoomMode))
+            {
+                zoomMode = PdfZoomMode.FitWidth;
+            }
+            double scrollY = reader.IsDBNull(4) ? 0.0 : reader.GetDouble(4);
+            double ratio = reader.IsDBNull(5) ? 0.0 : reader.GetDouble(5);
             return new PdfReadingState
             {
                 FilePath = reader.GetString(0),
-                LastPageIndex = reader.GetInt32(1),
-                ZoomPercent = reader.GetInt32(2),
+                LastPageIndex = Math.Max(0, reader.GetInt32(1)),
+                ZoomPercent = Math.Clamp(reader.GetInt32(2), AppSettings.MinPdfZoomPercent, AppSettings.MaxPdfZoomPercent),
                 ZoomMode = zoomMode,
-                ScrollOffsetY = reader.GetDouble(4),
-                ScrollOffsetRatio = reader.IsDBNull(5) ? 0.0 : reader.GetDouble(5),
-                TotalPages = reader.GetInt32(6),
+                ScrollOffsetY = double.IsFinite(scrollY) ? scrollY : 0.0,
+                ScrollOffsetRatio = double.IsFinite(ratio) ? Math.Clamp(ratio, 0.0, 1.0) : 0.0,
+                TotalPages = Math.Max(0, reader.GetInt32(6)),
                 LastOpenedUtc = reader.GetString(7)
             };
         }
@@ -1215,6 +1325,9 @@ public sealed class DatabaseService
     {
         ArgumentNullException.ThrowIfNull(state);
         if (string.IsNullOrWhiteSpace(state.FilePath)) return;
+
+        double safeScroll = double.IsFinite(state.ScrollOffsetY) ? state.ScrollOffsetY : 0.0;
+        double safeRatio = double.IsFinite(state.ScrollOffsetRatio) ? Math.Clamp(state.ScrollOffsetRatio, 0.0, 1.0) : 0.0;
 
         lock (_writeLock)
         {
@@ -1236,8 +1349,8 @@ public sealed class DatabaseService
             cmd.Parameters.AddWithValue("$page", Math.Max(0, state.LastPageIndex));
             cmd.Parameters.AddWithValue("$zoom", Math.Clamp(state.ZoomPercent, AppSettings.MinPdfZoomPercent, AppSettings.MaxPdfZoomPercent));
             cmd.Parameters.AddWithValue("$mode", state.ZoomMode.ToString());
-            cmd.Parameters.AddWithValue("$scroll", state.ScrollOffsetY);
-            cmd.Parameters.AddWithValue("$ratio", Math.Clamp(state.ScrollOffsetRatio, 0.0, 1.0));
+            cmd.Parameters.AddWithValue("$scroll", safeScroll);
+            cmd.Parameters.AddWithValue("$ratio", safeRatio);
             cmd.Parameters.AddWithValue("$total", Math.Max(0, state.TotalPages));
             cmd.Parameters.AddWithValue("$opened", DateTime.UtcNow.ToString("O"));
             cmd.ExecuteNonQuery();
@@ -1246,34 +1359,53 @@ public sealed class DatabaseService
 
     public IReadOnlyList<PdfReadingState> GetRecentPdfStates(int limit = 20)
     {
-        var list = new List<PdfReadingState>();
-        using var connection = OpenConfiguredConnection();
-        using var cmd = connection.CreateCommand();
-        cmd.CommandText = """
-            SELECT FilePath, LastPageIndex, ZoomPercent, ZoomMode, ScrollOffsetY, ScrollOffsetRatio, TotalPages, LastOpenedUtc
-            FROM PdfReadingState
-            ORDER BY LastOpenedUtc DESC
-            LIMIT $limit;
-            """;
-        cmd.Parameters.AddWithValue("$limit", limit);
+        if (limit <= 0) return Array.Empty<PdfReadingState>();
+        int safeLimit = Math.Clamp(limit, 1, 200);
+        var candidates = new List<PdfReadingState>();
 
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
+        using (var connection = OpenConfiguredConnection())
         {
-            var fp = reader.GetString(0);
-            if (!File.Exists(fp)) continue;
-            Enum.TryParse<PdfZoomMode>(reader.GetString(3), true, out var zoomMode);
-            list.Add(new PdfReadingState
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = """
+                SELECT FilePath, LastPageIndex, ZoomPercent, ZoomMode, ScrollOffsetY, ScrollOffsetRatio, TotalPages, LastOpenedUtc
+                FROM PdfReadingState
+                ORDER BY LastOpenedUtc DESC
+                LIMIT $limit;
+                """;
+            cmd.Parameters.AddWithValue("$limit", safeLimit * 3);
+
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
             {
-                FilePath = fp,
-                LastPageIndex = reader.GetInt32(1),
-                ZoomPercent = reader.GetInt32(2),
-                ZoomMode = zoomMode,
-                ScrollOffsetY = reader.GetDouble(4),
-                ScrollOffsetRatio = reader.IsDBNull(5) ? 0.0 : reader.GetDouble(5),
-                TotalPages = reader.GetInt32(6),
-                LastOpenedUtc = reader.GetString(7)
-            });
+                if (!Enum.TryParse<PdfZoomMode>(reader.GetString(3), true, out var zoomMode) || !Enum.IsDefined(zoomMode))
+                {
+                    zoomMode = PdfZoomMode.FitWidth;
+                }
+                double scrollY = reader.IsDBNull(4) ? 0.0 : reader.GetDouble(4);
+                double ratio = reader.IsDBNull(5) ? 0.0 : reader.GetDouble(5);
+                candidates.Add(new PdfReadingState
+                {
+                    FilePath = reader.GetString(0),
+                    LastPageIndex = Math.Max(0, reader.GetInt32(1)),
+                    ZoomPercent = Math.Clamp(reader.GetInt32(2), AppSettings.MinPdfZoomPercent, AppSettings.MaxPdfZoomPercent),
+                    ZoomMode = zoomMode,
+                    ScrollOffsetY = double.IsFinite(scrollY) ? scrollY : 0.0,
+                    ScrollOffsetRatio = double.IsFinite(ratio) ? Math.Clamp(ratio, 0.0, 1.0) : 0.0,
+                    TotalPages = Math.Max(0, reader.GetInt32(6)),
+                    LastOpenedUtc = reader.GetString(7)
+                });
+            }
+        }
+
+        // Perform filesystem existence check after closing SQLite reader
+        var list = new List<PdfReadingState>(safeLimit);
+        foreach (var state in candidates)
+        {
+            if (File.Exists(state.FilePath))
+            {
+                list.Add(state);
+                if (list.Count >= safeLimit) break;
+            }
         }
 
         return list;
@@ -1538,32 +1670,53 @@ public sealed class DatabaseService
         lock (_writeLock)
         {
             using var connection = OpenConfiguredConnection();
-            using var check = connection.CreateCommand();
-            check.CommandText = "SELECT Id FROM PdfBookmarks WHERE FilePath = $path COLLATE NOCASE AND PageIndex = $page;";
-            check.Parameters.AddWithValue("$path", filePath);
-            check.Parameters.AddWithValue("$page", pageIndex);
-            var existing = check.ExecuteScalar();
+            using var begin = connection.CreateCommand();
+            begin.CommandText = "BEGIN IMMEDIATE;";
+            begin.ExecuteNonQuery();
 
-            if (existing is not null && existing != DBNull.Value)
+            try
             {
-                using var del = connection.CreateCommand();
-                del.CommandText = "DELETE FROM PdfBookmarks WHERE Id = $id;";
-                del.Parameters.AddWithValue("$id", Convert.ToInt64(existing));
-                del.ExecuteNonQuery();
-                return false;
-            }
+                int deleted;
+                using (var del = connection.CreateCommand())
+                {
+                    del.CommandText = "DELETE FROM PdfBookmarks WHERE FilePath = $path COLLATE NOCASE AND PageIndex = $page;";
+                    del.Parameters.AddWithValue("$path", filePath);
+                    del.Parameters.AddWithValue("$page", pageIndex);
+                    deleted = del.ExecuteNonQuery();
+                }
 
-            using var ins = connection.CreateCommand();
-            ins.CommandText = """
-                INSERT INTO PdfBookmarks (FilePath, PageIndex, Title, CreatedUtc)
-                VALUES ($path, $page, $title, $created);
-                """;
-            ins.Parameters.AddWithValue("$path", filePath);
-            ins.Parameters.AddWithValue("$page", pageIndex);
-            ins.Parameters.AddWithValue("$title", string.IsNullOrWhiteSpace(title) ? $"Page {pageIndex + 1}" : title.Trim());
-            ins.Parameters.AddWithValue("$created", DateTime.UtcNow.ToString("O"));
-            ins.ExecuteNonQuery();
-            return true;
+                bool added = false;
+                if (deleted == 0)
+                {
+                    using var ins = connection.CreateCommand();
+                    ins.CommandText = """
+                        INSERT INTO PdfBookmarks (FilePath, PageIndex, Title, CreatedUtc)
+                        VALUES ($path, $page, $title, $created);
+                        """;
+                    ins.Parameters.AddWithValue("$path", filePath);
+                    ins.Parameters.AddWithValue("$page", pageIndex);
+                    ins.Parameters.AddWithValue("$title", string.IsNullOrWhiteSpace(title) ? $"Page {pageIndex + 1}" : title.Trim());
+                    ins.Parameters.AddWithValue("$created", DateTime.UtcNow.ToString("O"));
+                    ins.ExecuteNonQuery();
+                    added = true;
+                }
+
+                using var commit = connection.CreateCommand();
+                commit.CommandText = "COMMIT;";
+                commit.ExecuteNonQuery();
+                return added;
+            }
+            catch
+            {
+                try
+                {
+                    using var rollback = connection.CreateCommand();
+                    rollback.CommandText = "ROLLBACK;";
+                    rollback.ExecuteNonQuery();
+                }
+                catch { }
+                throw;
+            }
         }
     }
 
@@ -1604,19 +1757,27 @@ public sealed class DatabaseService
     private SqliteConnection OpenConfiguredConnection()
     {
         var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        try
+        {
+            connection.Open();
 
-        using var pragmaCmd = connection.CreateCommand();
-        pragmaCmd.CommandText = """
-            PRAGMA journal_mode = WAL;
-            PRAGMA cache_size = -4000;
-            PRAGMA temp_store = FILE;
-            PRAGMA synchronous = NORMAL;
-            PRAGMA foreign_keys = ON;
-            """;
-        pragmaCmd.ExecuteNonQuery();
+            using var pragmaCmd = connection.CreateCommand();
+            pragmaCmd.CommandText = """
+                PRAGMA busy_timeout = 5000;
+                PRAGMA cache_size = -4000;
+                PRAGMA temp_store = FILE;
+                PRAGMA synchronous = NORMAL;
+                PRAGMA foreign_keys = ON;
+                """;
+            pragmaCmd.ExecuteNonQuery();
 
-        return connection;
+            return connection;
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
     }
 
     // =========================================================================
@@ -1638,6 +1799,7 @@ public sealed class DatabaseService
         int pageCount,
         IReadOnlyList<(int PageIndex, string PageText)> pages)
     {
+        ArgumentNullException.ThrowIfNull(pages);
         string fileName = Path.GetFileName(filePath);
         string nowUtc = DateTime.UtcNow.ToString("O");
 
@@ -1649,7 +1811,7 @@ public sealed class DatabaseService
             using (var del = connection.CreateCommand())
             {
                 del.Transaction = tx;
-                del.CommandText = "DELETE FROM PdfContentIndex WHERE FilePath = $path;";
+                del.CommandText = "DELETE FROM PdfContentIndex WHERE FilePath = $path COLLATE NOCASE;";
                 del.Parameters.AddWithValue("$path", filePath);
                 del.ExecuteNonQuery();
             }
@@ -1659,7 +1821,7 @@ public sealed class DatabaseService
                 if (string.IsNullOrWhiteSpace(pageText)) continue;
                 using var ins = connection.CreateCommand();
                 ins.Transaction = tx;
-                ins.CommandText = _fts5Available
+                ins.CommandText = _pdfContentFts5
                     ? "INSERT INTO PdfContentIndex (FilePath, FileName, PageIndex, PageText) VALUES ($fp, $fn, $pi, $pt);"
                     : "INSERT OR REPLACE INTO PdfContentIndex (FilePath, FileName, PageIndex, PageText) VALUES ($fp, $fn, $pi, $pt);";
                 ins.Parameters.AddWithValue("$fp", filePath);
@@ -1699,7 +1861,8 @@ public sealed class DatabaseService
         using var reader = cmd.ExecuteReader();
         if (reader.Read())
         {
-            return (reader.GetInt32(0), reader.GetInt32(1));
+            long pages = reader.GetInt64(1);
+            return (reader.GetInt32(0), pages > int.MaxValue ? int.MaxValue : (int)pages);
         }
         return (0, 0);
     }
@@ -1707,66 +1870,80 @@ public sealed class DatabaseService
     public IReadOnlyList<PdfContentSearchResult> QueryPdfContentIndex(string query, int limit = 50)
     {
         var results = new List<PdfContentSearchResult>();
-        if (string.IsNullOrWhiteSpace(query)) return results;
+        if (string.IsNullOrWhiteSpace(query) || limit <= 0) return results;
+        int safeLimit = Math.Clamp(limit, 1, 200);
+        var candidates = new List<PdfContentSearchResult>();
 
-        using var connection = OpenConfiguredConnection();
-        using var cmd = connection.CreateCommand();
-
-        if (_fts5Available)
+        using (var connection = OpenConfiguredConnection())
         {
-            var tokens = query.Split(new[] { ' ', '\t', '-', '_', '.' }, StringSplitOptions.RemoveEmptyEntries);
-            if (tokens.Length == 0) return results;
+            using var cmd = connection.CreateCommand();
 
-            string ftsQuery = string.Join(" AND ", tokens.Select(t => $"\"{t.Replace("\"", "\"\"")}\"*"));
-            cmd.CommandText = """
-                SELECT c.FilePath, c.FileName, c.PageIndex,
-                       COALESCE(f.PageCount, 0) AS TotalPages,
-                       snippet(PdfContentIndex, 3, '', '', '...', 16) AS MatchSnippet
-                FROM PdfContentIndex c
-                LEFT JOIN PdfIndexedFiles f ON f.FilePath = c.FilePath
-                WHERE PdfContentIndex MATCH $q
-                LIMIT $limit;
-                """;
-            cmd.Parameters.AddWithValue("$q", ftsQuery);
-            cmd.Parameters.AddWithValue("$limit", limit);
-        }
-        else
-        {
-            cmd.CommandText = """
-                SELECT c.FilePath, c.FileName, c.PageIndex,
-                       COALESCE(f.PageCount, 0) AS TotalPages,
-                       substr(c.PageText, 1, 140) AS MatchSnippet
-                FROM PdfContentIndex c
-                LEFT JOIN PdfIndexedFiles f ON f.FilePath = c.FilePath
-                WHERE c.PageText LIKE $q COLLATE NOCASE OR c.FileName LIKE $q COLLATE NOCASE
-                LIMIT $limit;
-                """;
-            cmd.Parameters.AddWithValue("$q", $"%{query.Trim()}%");
-            cmd.Parameters.AddWithValue("$limit", limit);
-        }
-
-        try
-        {
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
+            if (_pdfContentFts5)
             {
-                string filePath = reader.GetString(0);
-                if (!File.Exists(filePath)) continue;
+                var tokens = query.Split(new[] { ' ', '\t', '-', '_', '.' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Take(16)
+                    .ToArray();
+                if (tokens.Length == 0) return results;
 
-                string snippet = reader.IsDBNull(4) ? string.Empty : reader.GetString(4).Replace('\r', ' ').Replace('\n', ' ').Trim();
-                results.Add(new PdfContentSearchResult
+                string ftsQuery = string.Join(" AND ", tokens.Select(t => $"\"{t.Replace("\"", "\"\"")}\"*"));
+                cmd.CommandText = """
+                    SELECT c.FilePath, c.FileName, c.PageIndex,
+                           COALESCE(f.PageCount, 0) AS TotalPages,
+                           snippet(PdfContentIndex, 3, '', '', '...', 16) AS MatchSnippet
+                    FROM PdfContentIndex c
+                    LEFT JOIN PdfIndexedFiles f ON f.FilePath = c.FilePath COLLATE NOCASE
+                    WHERE PdfContentIndex MATCH $q
+                    LIMIT $limit;
+                    """;
+                cmd.Parameters.AddWithValue("$q", ftsQuery);
+                cmd.Parameters.AddWithValue("$limit", safeLimit * 3);
+            }
+            else
+            {
+                cmd.CommandText = """
+                    SELECT c.FilePath, c.FileName, c.PageIndex,
+                           COALESCE(f.PageCount, 0) AS TotalPages,
+                           substr(c.PageText, 1, 140) AS MatchSnippet
+                    FROM PdfContentIndex c
+                    LEFT JOIN PdfIndexedFiles f ON f.FilePath = c.FilePath COLLATE NOCASE
+                    WHERE c.PageText LIKE $q ESCAPE '\' COLLATE NOCASE OR c.FileName LIKE $q ESCAPE '\' COLLATE NOCASE
+                    LIMIT $limit;
+                    """;
+                cmd.Parameters.AddWithValue("$q", $"%{EscapeLikePattern(query.Trim())}%");
+                cmd.Parameters.AddWithValue("$limit", safeLimit * 3);
+            }
+
+            try
+            {
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
                 {
-                    FilePath = filePath,
-                    FileName = reader.GetString(1),
-                    PageIndex = reader.GetInt32(2),
-                    PageCount = reader.GetInt32(3),
-                    Snippet = snippet
-                });
+                    string filePath = reader.GetString(0);
+                    string snippet = reader.IsDBNull(4) ? string.Empty : reader.GetString(4).Replace('\r', ' ').Replace('\n', ' ').Trim();
+                    candidates.Add(new PdfContentSearchResult
+                    {
+                        FilePath = filePath,
+                        FileName = reader.GetString(1),
+                        PageIndex = reader.GetInt32(2),
+                        PageCount = reader.GetInt32(3),
+                        Snippet = snippet
+                    });
+                }
+            }
+            catch (SqliteException)
+            {
+                // Ignore malformed FTS query edge cases
             }
         }
-        catch
+
+        // Check file existence after releasing SQLite reader snapshot
+        foreach (var item in candidates)
         {
-            // Ignore malformed FTS query edge cases
+            if (File.Exists(item.FilePath))
+            {
+                results.Add(item);
+                if (results.Count >= safeLimit) break;
+            }
         }
 
         return results;

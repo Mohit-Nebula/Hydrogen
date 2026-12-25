@@ -5,15 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>HYDROGEN — File Explorer</title>
 
-  <!-- Fonts: Inter & JetBrains Mono -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-
-  <!-- Tailwind CSS -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <!-- Lucide Icons -->
-  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- Local Offline Stylesheets & Icons -->
+  <link rel="stylesheet" href="Hydrogen/Web/vendor/tailwind.css" />
+  <script src="Hydrogen/Web/vendor/lucide.min.js"></script>
 
   <style>
     /* =====================================================================
@@ -1186,6 +1180,34 @@
       ramCachePenalty: 0
     };
 
+    const _objectUrls = new Set();
+
+    function escapeHtml(s) {
+      return String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+    }
+
+    function escapeJsStr(s) {
+      return String(s ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\r/g, '\\r').replace(/\n/g, '\\n').replace(/</g, '\\x3c');
+    }
+
+    function safeIconName(name, fallback = 'folder') {
+      return /^[a-z0-9-]+$/i.test(String(name || '')) ? String(name) : fallback;
+    }
+
+    function safeImgUrl(url) {
+      const s = String(url || '').trim();
+      if (!s) return '';
+      if (/^(data:image\/(png|jpeg|jpg|webp|gif|bmp);base64,|data:image\/svg\+xml;charset=utf-8,|blob:)/i.test(s)) return s;
+      return '';
+    }
+
+    function revokeObjectUrl(url) {
+      if (url && _objectUrls.has(url)) {
+        try { URL.revokeObjectURL(url); } catch {}
+        _objectUrls.delete(url);
+      }
+    }
+
     // =========================================================================
     // PERSISTENCE
     // =========================================================================
@@ -1623,7 +1645,7 @@
       document.getElementById('pv-title').textContent = photo.name;
       document.getElementById('pv-meta').textContent = `${photo.res || 'HD'} • ${formatBytes(photo.size)} • ${photo.modifiedLabel}`;
       const img = document.getElementById('pv-img');
-      img.src = photo.imgUrl;
+      img.src = safeImgUrl(photo.imgUrl);
       img.style.transform = `scale(${state.pvZoomLevel}) rotate(${state.pvRotation}deg)`;
       document.getElementById('pv-pin-btn').className = photo.pinned ? 'p-2 rounded-xl bg-blue-600 text-white' : 'p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white';
       lucide.createIcons();
@@ -1638,8 +1660,9 @@
     function pvTogglePin() { togglePin(state.pvOpenId); renderPhotoViewer(); }
     function pvDownload() {
       const p = state.items.find(i => i.id === state.pvOpenId);
-      if (!p) return;
-      const a = document.createElement('a'); a.href = p.imgUrl; a.download = p.name; a.click();
+      const safeSrc = p ? safeImgUrl(p.imgUrl) : '';
+      if (!p || !safeSrc) return;
+      const a = document.createElement('a'); a.href = safeSrc; a.download = p.name; a.click();
       showToast(`Downloading ${p.name}`, 'info');
     }
     function pvNavigate(dir) {
@@ -1773,15 +1796,15 @@
             <div class="flex items-center justify-between"><div><p class="text-xs font-bold text-main">Smart Auto-Watcher</p><p class="text-[11px] text-sub">Auto-sorts downloads into JEE folders &amp; Screenshots</p></div><input type="checkbox" ${state.watcherActive?'checked':''} onchange="state.watcherActive=this.checked; persistState(); renderAll(); renderSettingsModal();" class="w-4 h-4 accent-blue-500 cursor-pointer" /></div>
             <button onclick="simulateDownload()" class="w-full py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold">Simulate Download Now</button>
           </div>
-          <div class="space-y-1.5">${state.watcherRules.map(r => `<div class="px-3 py-2 rounded-xl glass-card text-[11px] flex justify-between"><span class="font-mono-code text-blue-300 truncate">${r.keyword}</span><strong class="text-main shrink-0 ml-2">${state.items.find(i=>i.id===r.folderId)?.name||'Inbox'}</strong></div>`).join('')}</div>
+          <div class="space-y-1.5">${state.watcherRules.map(r => `<div class="px-3 py-2 rounded-xl glass-card text-[11px] flex justify-between"><span class="font-mono-code text-blue-300 truncate">${escapeHtml(r.keyword)}</span><strong class="text-main shrink-0 ml-2">${escapeHtml(state.items.find(i=>i.id===r.folderId)?.name||'Inbox')}</strong></div>`).join('')}</div>
         `;
       } else if (state.settingsTab === 'study') {
         body.innerHTML = `
           <div class="p-3.5 rounded-2xl glass-card space-y-2.5">
             <label class="text-xs font-bold text-main block">JEE Exam Countdown</label>
             <div class="grid grid-cols-2 gap-2">
-              <input type="text" value="${state.examName}" oninput="state.examName=this.value; persistState(); renderAll();" class="px-3 py-1.5 text-xs rounded-xl bg-black/15 border border-glass text-main" />
-              <input type="date" value="${state.examDate}" onchange="state.examDate=this.value; persistState(); renderAll();" class="px-3 py-1.5 text-xs rounded-xl bg-black/15 border border-glass text-main" />
+              <input type="text" value="${escapeHtml(state.examName)}" oninput="state.examName=this.value; persistState(); renderAll();" class="px-3 py-1.5 text-xs rounded-xl bg-black/15 border border-glass text-main" />
+              <input type="date" value="${escapeHtml(state.examDate)}" onchange="state.examDate=this.value; persistState(); renderAll();" class="px-3 py-1.5 text-xs rounded-xl bg-black/15 border border-glass text-main" />
             </div>
           </div>
           <div class="p-3.5 rounded-2xl glass-card flex items-center justify-between"><div><p class="text-xs font-semibold text-main">Show Study Dashboard on Home</p><p class="text-[11px] text-sub">Exam countdown &amp; syllabus bar</p></div><input type="checkbox" ${state.showStudyDashboard?'checked':''} onchange="state.showStudyDashboard=this.checked; persistState(); renderAll();" class="w-4 h-4 accent-blue-500 cursor-pointer" /></div>
@@ -1831,20 +1854,24 @@
       document.getElementById('pc-up-btn').disabled = state.pcFolderId === null;
       const drv = DRIVES.find(d => d.id === state.pcFolderId);
       const fld = state.items.find(i => i.id === state.pcFolderId);
-      document.getElementById('pc-breadcrumbs').innerHTML = `<button onclick="pcOpenFolder(null)" class="text-sub hover:text-main">This PC</button>${drv||fld?`<i data-lucide="chevron-right" class="w-3 h-3 text-dim"></i><span class="font-bold text-main truncate">${(drv||fld).name}</span>`:''}`;
+      document.getElementById('pc-breadcrumbs').innerHTML = `<button onclick="pcOpenFolder(null)" class="text-sub hover:text-main">This PC</button>${drv||fld?`<i data-lucide="chevron-right" class="w-3 h-3 text-dim"></i><span class="font-bold text-main truncate">${escapeHtml((drv||fld).name)}</span>`:''}`;
       const body = document.getElementById('thispc-body');
       if (state.pcFolderId === null) {
         body.innerHTML = `<div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">${DRIVES.map(d => {
           const pct = Math.round((d.usedGB / d.totalGB) * 100);
-          return `<div onclick="pcOpenFolder('${d.id}')" class="glass-card rounded-2xl p-4 cursor-pointer hover:-translate-y-0.5"><div class="flex items-center gap-3 mb-3"><div class="w-10 h-10 rounded-xl bg-gradient-to-br ${d.color} text-white flex items-center justify-center"><i data-lucide="${d.icon}" class="w-5 h-5"></i></div><div class="min-w-0"><p class="text-xs font-bold text-main truncate">${d.name}</p><p class="text-[11px] text-sub truncate">${d.subtitle}</p></div></div><div class="w-full h-2 rounded-full bg-white/10 overflow-hidden mb-1"><div class="h-full bg-gradient-to-r ${d.color}" style="width:${pct}%"></div></div><div class="flex justify-between text-[10px] font-mono-code text-dim"><span>${d.usedGB} GB used</span><span>${d.totalGB - d.usedGB} GB free</span></div></div>`;
+          return `<div onclick="pcOpenFolder('${escapeJsStr(d.id)}')" class="glass-card rounded-2xl p-4 cursor-pointer hover:-translate-y-0.5"><div class="flex items-center gap-3 mb-3"><div class="w-10 h-10 rounded-xl bg-gradient-to-br ${escapeHtml(d.color)} text-white flex items-center justify-center"><i data-lucide="${safeIconName(d.icon,'hard-drive')}" class="w-5 h-5"></i></div><div class="min-w-0"><p class="text-xs font-bold text-main truncate">${escapeHtml(d.name)}</p><p class="text-[11px] text-sub truncate">${escapeHtml(d.subtitle)}</p></div></div><div class="w-full h-2 rounded-full bg-white/10 overflow-hidden mb-1"><div class="h-full bg-gradient-to-r ${escapeHtml(d.color)}" style="width:${pct}%"></div></div><div class="flex justify-between text-[10px] font-mono-code text-dim"><span>${Number(d.usedGB) || 0} GB used</span><span>${Math.max(0, (Number(d.totalGB) || 0) - (Number(d.usedGB) || 0))} GB free</span></div></div>`;
         }).join('')}</div>`;
       } else {
         const list = state.items.filter(i => !i.trashed && i.parentId === state.pcFolderId);
-        body.innerHTML = list.length ? `<div class="grid grid-cols-2 sm:grid-cols-4 gap-3">${list.map(i => `
-          <div ondblclick="${i.isFolder?`pcOpenFolder('${i.id}')`:i.imgUrl?`openPhotoViewer('${i.id}')`:`openQuickLook('${i.id}')`}" oncontextmenu="openItemContextMenu(event,'${i.id}','thispc')" class="p-3 rounded-xl glass-card cursor-pointer text-center">
-            ${i.imgUrl ? `<img src="${i.imgUrl}" class="h-16 w-full object-cover rounded-lg mb-2" />` : `<div class="h-14 flex items-center justify-center mb-1"><i data-lucide="${i.isFolder?(i.icon||'folder'):'file-text'}" class="w-8 h-8 ${i.isFolder?'text-blue-400':'text-sub'}"></i></div>`}
-            <p class="text-xs font-semibold text-main truncate">${i.name}</p>
-          </div>`).join('')}</div>` : `<p class="text-xs text-sub text-center py-10">Empty folder. Click New Folder to add one.</p>`;
+        body.innerHTML = list.length ? `<div class="grid grid-cols-2 sm:grid-cols-4 gap-3">${list.map(i => {
+          const idJs = escapeJsStr(i.id);
+          const safeSrc = safeImgUrl(i.imgUrl);
+          return `
+          <div ondblclick="${i.isFolder?`pcOpenFolder('${idJs}')`:safeSrc?`openPhotoViewer('${idJs}')`:`openQuickLook('${idJs}')`}" oncontextmenu="openItemContextMenu(event,'${idJs}','thispc')" class="p-3 rounded-xl glass-card cursor-pointer text-center">
+            ${safeSrc ? `<img src="${escapeHtml(safeSrc)}" alt="${escapeHtml(i.name)}" class="h-16 w-full object-cover rounded-lg mb-2" />` : `<div class="h-14 flex items-center justify-center mb-1"><i data-lucide="${safeIconName(i.isFolder?(i.icon||'folder'):'file-text', i.isFolder?'folder':'file-text')}" class="w-8 h-8 ${i.isFolder?'text-blue-400':'text-sub'}"></i></div>`}
+            <p class="text-xs font-semibold text-main truncate">${escapeHtml(i.name)}</p>
+          </div>`;
+        }).join('')}</div>` : `<p class="text-xs text-sub text-center py-10">Empty folder. Click New Folder to add one.</p>`;
       }
       lucide.createIcons();
     }
@@ -1855,12 +1882,13 @@
       b.addEventListener('mousedown', (e) => { if (e.target.closest('button') || state.pcMaximized) return; d = true; ox = e.clientX - w.offsetLeft; oy = e.clientY - w.offsetTop; });
       window.addEventListener('mousemove', (e) => { if (!d) return; w.style.left = `${Math.max(0, e.clientX - ox)}px`; w.style.top = `${Math.max(0, e.clientY - oy)}px`; });
       window.addEventListener('mouseup', () => d = false);
+      window.addEventListener('blur', () => d = false);
     })();
 
     // =========================================================================
     // MAIN EXPLORER RENDERING & FILE OPERATIONS
     // =========================================================================
-    function formatBytes(b) { if (!b) return '0 B'; const u = ['B', 'KB', 'MB', 'GB']; const i = Math.floor(Math.log(b) / Math.log(1024)); return (b / Math.pow(1024, i)).toFixed(1) + ' ' + u[i]; }
+    function formatBytes(b) { if (!b || b < 0) return '0 B'; const u = ['B', 'KB', 'MB', 'GB', 'TB']; const i = Math.min(u.length - 1, Math.max(0, Math.floor(Math.log(b) / Math.log(1024)))); return (b / Math.pow(1024, i)).toFixed(1) + ' ' + u[i]; }
 
     function getFilteredItems() {
       let list = state.items.filter(item => {
@@ -1914,17 +1942,20 @@
       ];
       document.getElementById('primary-nav').innerHTML = navs.map(n => {
         const isAct = state.activeNav === n.id && state.currentFolderId === null;
-        return `<button onclick="navigateToNav('${n.id}')" class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all ${isAct?'bg-blue-600 text-white shadow-md shadow-blue-600/25':'text-sub hover:text-main hover:bg-white/10'}"><span class="flex items-center gap-2 truncate"><i data-lucide="${n.icon}" class="w-3.5 h-3.5 shrink-0"></i><span class="truncate">${n.label}</span></span>${n.count!==null&&n.count>0?`<span class="text-[10px] px-1.5 py-0.5 rounded-md ${isAct?'bg-white/20 text-white':'bg-white/10 text-dim'}">${n.count}</span>`:''}</button>`;
+        return `<button onclick="navigateToNav('${n.id}')" class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all ${isAct?'bg-blue-600 text-white shadow-md shadow-blue-600/25':'text-sub hover:text-main hover:bg-white/10'}"><span class="flex items-center gap-2 truncate"><i data-lucide="${n.icon}" class="w-3.5 h-3.5 shrink-0"></i><span class="truncate">${escapeHtml(n.label)}</span></span>${n.count!==null&&n.count>0?`<span class="text-[10px] px-1.5 py-0.5 rounded-md ${isAct?'bg-white/20 text-white':'bg-white/10 text-dim'}">${n.count}</span>`:''}</button>`;
       }).join('');
 
       const pinnedFolders = active.filter(i => i.isFolder && i.pinned);
       document.getElementById('sidebar-pinned-count').textContent = `${pinnedFolders.length}/${MAX_PINNED_FOLDERS}`;
-      document.getElementById('sidebar-pinned-list').innerHTML = pinnedFolders.map(p => `
-        <div class="group flex items-center justify-between px-2 py-1.5 rounded-xl hover:bg-white/10 text-xs cursor-pointer min-w-0" onclick="openFolder('${p.id}')">
-          <span class="flex items-center gap-2 truncate text-sub group-hover:text-main min-w-0"><i data-lucide="${p.icon||'folder'}" class="w-3.5 h-3.5 text-blue-400 shrink-0"></i><span class="truncate">${p.name}</span></span>
-          <button onclick="event.stopPropagation(); togglePin('${p.id}')" class="opacity-0 group-hover:opacity-100 text-dim hover:text-rose-400 p-0.5 shrink-0" title="Unpin"><i data-lucide="x" class="w-3 h-3"></i></button>
+      document.getElementById('sidebar-pinned-list').innerHTML = pinnedFolders.map(p => {
+        const idJs = escapeJsStr(p.id);
+        return `
+        <div class="group flex items-center justify-between px-2 py-1.5 rounded-xl hover:bg-white/10 text-xs cursor-pointer min-w-0" onclick="openFolder('${idJs}')">
+          <span class="flex items-center gap-2 truncate text-sub group-hover:text-main min-w-0"><i data-lucide="${safeIconName(p.icon,'folder')}" class="w-3.5 h-3.5 text-blue-400 shrink-0"></i><span class="truncate">${escapeHtml(p.name)}</span></span>
+          <button onclick="event.stopPropagation(); togglePin('${idJs}')" class="opacity-0 group-hover:opacity-100 text-dim hover:text-rose-400 p-0.5 shrink-0" title="Unpin"><i data-lucide="x" class="w-3 h-3"></i></button>
         </div>
-      `).join('');
+      `;
+      }).join('');
     }
 
     function renderHeader() {
@@ -1938,7 +1969,7 @@
       }
       document.getElementById('breadcrumbs').innerHTML = crumbs.map((c, idx) => `
         ${idx > 0 ? `<i data-lucide="chevron-right" class="w-3 h-3 text-dim shrink-0"></i>` : ''}
-        <button onclick="openFolder(${c.id ? `'${c.id}'` : 'null'})" class="truncate px-1.5 py-0.5 rounded-md ${idx === crumbs.length - 1 ? 'font-bold text-main' : 'text-sub hover:text-main hover:bg-white/10'}">${c.label}</button>
+        <button onclick="openFolder(${c.id ? `'${escapeJsStr(c.id)}'` : 'null'})" class="truncate px-1.5 py-0.5 rounded-md ${idx === crumbs.length - 1 ? 'font-bold text-main' : 'text-sub hover:text-main hover:bg-white/10'}">${escapeHtml(c.label)}</button>
       `).join('');
 
       const pills = [
@@ -1981,20 +2012,21 @@
         document.getElementById('home-pinned-counter').textContent = `Pinned Folders (${pinnedFolders.length} / ${MAX_PINNED_FOLDERS})`;
         const cardsHtml = pinnedFolders.slice(0, MAX_PINNED_FOLDERS).map(p => {
           const count = state.items.filter(c => !c.trashed && c.parentId === p.id).length;
+          const idJs = escapeJsStr(p.id);
           return `
-            <div onclick="openFolder('${p.id}')" oncontextmenu="openItemContextMenu(event,'${p.id}','main')" class="group glass-card rounded-2xl p-3 flex items-center justify-between gap-2 cursor-pointer hover:-translate-y-0.5 min-w-0">
+            <div onclick="openFolder('${idJs}')" oncontextmenu="openItemContextMenu(event,'${idJs}','main')" class="group glass-card rounded-2xl p-3 flex items-center justify-between gap-2 cursor-pointer hover:-translate-y-0.5 min-w-0">
               <div class="flex items-center gap-2.5 min-w-0">
-                <div class="w-9 h-9 rounded-xl ${p.accent || 'bg-blue-500/20 text-blue-400'} flex items-center justify-center shrink-0">
-                  <i data-lucide="${p.icon || 'folder'}" class="w-4 h-4"></i>
+                <div class="w-9 h-9 rounded-xl ${escapeHtml(p.accent || 'bg-blue-500/20 text-blue-400')} flex items-center justify-center shrink-0">
+                  <i data-lucide="${safeIconName(p.icon,'folder')}" class="w-4 h-4"></i>
                 </div>
                 <div class="min-w-0">
-                  <p class="text-xs font-bold text-main truncate">${p.name}</p>
+                  <p class="text-xs font-bold text-main truncate">${escapeHtml(p.name)}</p>
                   <p class="text-[10px] text-sub">${count} ${count === 1 ? 'item' : 'items'}</p>
                 </div>
               </div>
               <div class="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-                <button onclick="event.stopPropagation(); togglePin('${p.id}')" class="p-1 text-blue-400 hover:bg-white/10 rounded-lg" title="Unpin"><i data-lucide="pin-off" class="w-3.5 h-3.5"></i></button>
-                <button onclick="event.stopPropagation(); deleteItem('${p.id}')" class="p-1 text-rose-400 hover:bg-rose-500/15 rounded-lg" title="Delete"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                <button onclick="event.stopPropagation(); togglePin('${idJs}')" class="p-1 text-blue-400 hover:bg-white/10 rounded-lg" title="Unpin"><i data-lucide="pin-off" class="w-3.5 h-3.5"></i></button>
+                <button onclick="event.stopPropagation(); deleteItem('${idJs}')" class="p-1 text-rose-400 hover:bg-rose-500/15 rounded-lg" title="Delete"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
               </div>
             </div>
           `;
@@ -2009,6 +2041,22 @@
 
         document.getElementById('home-pinned-grid').innerHTML = cardsHtml + addSlotHtml;
       }
+    }
+
+    function selectInspectInPlace(id, el) {
+      state.inspectedId = id;
+      document.querySelectorAll('#files-container .selectable-item').forEach(node => {
+        const nodeId = node.getAttribute('data-id');
+        const active = nodeId === id;
+        const selected = state.selectedIds.has(nodeId);
+        node.classList.toggle('ring-2', active);
+        node.classList.toggle('ring-blue-500', active);
+        node.classList.toggle('border-blue-400/60', active);
+        node.classList.toggle('ring-1', !active && selected);
+        node.classList.toggle('ring-blue-400', !active && selected);
+      });
+      renderInspector();
+      lucide.createIcons();
     }
 
     function renderFiles() {
@@ -2038,38 +2086,44 @@
         container.innerHTML = items.map(item => {
           const isSel = state.selectedIds.has(item.id);
           const isInsp = state.inspectedId === item.id;
-          const thumb = item.imgUrl
-            ? `<img src="${item.imgUrl}" alt="${item.name}" class="h-28 w-full object-cover rounded-xl mb-2.5 border border-glass" />`
+          const idJs = escapeJsStr(item.id);
+          const safeSrc = safeImgUrl(item.imgUrl);
+          const thumb = safeSrc
+            ? `<img src="${escapeHtml(safeSrc)}" alt="${escapeHtml(item.name)}" class="h-28 w-full object-cover rounded-xl mb-2.5 border border-glass" />`
             : `<div class="h-24 rounded-xl bg-white/5 border border-glass flex items-center justify-center mb-2.5 relative">
-                 <i data-lucide="${item.isFolder ? (item.icon || 'folder') : 'file-text'}" class="w-7 h-7 ${item.isFolder ? 'text-blue-400' : 'text-sub'}"></i>
-                 ${!item.isFolder ? `<span class="absolute bottom-2 right-2 px-1.5 py-0.5 rounded text-[9px] font-mono-code font-bold bg-black/30 text-sub">${item.ext || 'FILE'}</span>` : ''}
+                 <i data-lucide="${safeIconName(item.isFolder ? (item.icon || 'folder') : 'file-text', item.isFolder ? 'folder' : 'file-text')}" class="w-7 h-7 ${item.isFolder ? 'text-blue-400' : 'text-sub'}"></i>
+                 ${!item.isFolder ? `<span class="absolute bottom-2 right-2 px-1.5 py-0.5 rounded text-[9px] font-mono-code font-bold bg-black/30 text-sub">${escapeHtml(item.ext || 'FILE')}</span>` : ''}
                </div>`;
 
           return `
-            <div data-id="${item.id}" onclick="state.inspectedId='${item.id}'; renderFiles(); renderInspector(); lucide.createIcons();" ondblclick="${item.isFolder ? `openFolder('${item.id}')` : item.imgUrl ? `openPhotoViewer('${item.id}')` : `openQuickLook('${item.id}')`}" oncontextmenu="openItemContextMenu(event,'${item.id}','main')" class="selectable-item group relative p-3 rounded-2xl glass-card cursor-pointer ${isInsp ? 'ring-2 ring-blue-500 border-blue-400/60' : isSel ? 'ring-1 ring-blue-400' : ''}">
-              <input type="checkbox" ${isSel ? 'checked' : ''} onclick="event.stopPropagation(); toggleSelect('${item.id}')" class="absolute top-5 left-5 z-10 w-3.5 h-3.5 accent-blue-500 cursor-pointer ${isSel ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'} transition-opacity" />
+            <div data-id="${escapeHtml(item.id)}" onclick="selectInspectInPlace('${idJs}', this)" ondblclick="${item.isFolder ? `openFolder('${idJs}')` : safeSrc ? `openPhotoViewer('${idJs}')` : `openQuickLook('${idJs}')`}" oncontextmenu="openItemContextMenu(event,'${idJs}','main')" class="selectable-item group relative p-3 rounded-2xl glass-card cursor-pointer ${isInsp ? 'ring-2 ring-blue-500 border-blue-400/60' : isSel ? 'ring-1 ring-blue-400' : ''}">
+              <input type="checkbox" ${isSel ? 'checked' : ''} onclick="event.stopPropagation(); toggleSelect('${idJs}')" class="absolute top-5 left-5 z-10 w-3.5 h-3.5 accent-blue-500 cursor-pointer ${isSel ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'} transition-opacity" />
               <div class="absolute top-4 right-4 z-10 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                <button onclick="event.stopPropagation(); togglePin('${item.id}')" class="p-1 rounded-lg bg-black/50 ${item.pinned ? 'text-blue-400' : 'text-white'} hover:bg-blue-600" title="${item.pinned ? 'Unpin' : 'Pin'}"><i data-lucide="pin" class="w-3.5 h-3.5"></i></button>
-                <button onclick="event.stopPropagation(); deleteItem('${item.id}')" class="p-1 rounded-lg bg-black/50 text-rose-300 hover:bg-rose-600 hover:text-white" title="Delete"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                <button onclick="event.stopPropagation(); togglePin('${idJs}')" class="p-1 rounded-lg bg-black/50 ${item.pinned ? 'text-blue-400' : 'text-white'} hover:bg-blue-600" title="${item.pinned ? 'Unpin' : 'Pin'}"><i data-lucide="pin" class="w-3.5 h-3.5"></i></button>
+                <button onclick="event.stopPropagation(); deleteItem('${idJs}')" class="p-1 rounded-lg bg-black/50 text-rose-300 hover:bg-rose-600 hover:text-white" title="Delete"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
               </div>
               ${thumb}
-              <p class="text-xs font-bold text-main truncate" title="${item.name}">${item.name}</p>
-              <p class="text-[10px] text-sub mt-0.5">${item.isFolder ? 'Folder' : formatBytes(item.size)} · ${item.modifiedLabel}</p>
+              <p class="text-xs font-bold text-main truncate" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</p>
+              <p class="text-[10px] text-sub mt-0.5">${item.isFolder ? 'Folder' : formatBytes(item.size)} · ${escapeHtml(item.modifiedLabel)}</p>
             </div>
           `;
         }).join('');
       } else {
         container.className = 'glass-card rounded-2xl overflow-hidden';
-        container.innerHTML = `<table class="w-full text-left text-xs"><thead><tr class="border-b border-glass text-[10px] uppercase text-dim"><th class="py-2.5 pl-4 w-8"></th><th class="py-2.5 px-2">Name</th><th class="py-2.5 px-2">Size</th><th class="py-2.5 pr-4 text-right">Actions</th></tr></thead><tbody class="divide-y divide-white/5">${items.map(item => `
-          <tr data-id="${item.id}" onclick="state.inspectedId='${item.id}'; renderInspector(); lucide.createIcons();" ondblclick="${item.isFolder ? `openFolder('${item.id}')` : item.imgUrl ? `openPhotoViewer('${item.id}')` : `openQuickLook('${item.id}')`}" oncontextmenu="openItemContextMenu(event,'${item.id}','main')" class="selectable-item hover:bg-white/5 cursor-pointer">
-            <td class="py-2.5 pl-4"><input type="checkbox" ${state.selectedIds.has(item.id) ? 'checked' : ''} onclick="event.stopPropagation(); toggleSelect('${item.id}')" class="accent-blue-500" /></td>
-            <td class="py-2.5 px-2 font-semibold text-main flex items-center gap-2">${item.imgUrl ? `<img src="${item.imgUrl}" class="w-6 h-6 rounded object-cover"/>` : `<i data-lucide="${item.isFolder ? 'folder' : 'file-text'}" class="w-4 h-4 ${item.isFolder ? 'text-blue-400' : 'text-sub'}"></i>`}${item.name}</td>
+        container.innerHTML = `<table class="w-full text-left text-xs"><thead><tr class="border-b border-glass text-[10px] uppercase text-dim"><th class="py-2.5 pl-4 w-8"></th><th class="py-2.5 px-2">Name</th><th class="py-2.5 px-2">Size</th><th class="py-2.5 pr-4 text-right">Actions</th></tr></thead><tbody class="divide-y divide-white/5">${items.map(item => {
+          const idJs = escapeJsStr(item.id);
+          const safeSrc = safeImgUrl(item.imgUrl);
+          return `
+          <tr data-id="${escapeHtml(item.id)}" onclick="selectInspectInPlace('${idJs}', this)" ondblclick="${item.isFolder ? `openFolder('${idJs}')` : safeSrc ? `openPhotoViewer('${idJs}')` : `openQuickLook('${idJs}')`}" oncontextmenu="openItemContextMenu(event,'${idJs}','main')" class="selectable-item hover:bg-white/5 cursor-pointer">
+            <td class="py-2.5 pl-4"><input type="checkbox" ${state.selectedIds.has(item.id) ? 'checked' : ''} onclick="event.stopPropagation(); toggleSelect('${idJs}')" class="accent-blue-500" /></td>
+            <td class="py-2.5 px-2 font-semibold text-main flex items-center gap-2">${safeSrc ? `<img src="${escapeHtml(safeSrc)}" alt="${escapeHtml(item.name)}" class="w-6 h-6 rounded object-cover"/>` : `<i data-lucide="${item.isFolder ? 'folder' : 'file-text'}" class="w-4 h-4 ${item.isFolder ? 'text-blue-400' : 'text-sub'}"></i>`}${escapeHtml(item.name)}</td>
             <td class="py-2.5 px-2 text-sub">${item.isFolder ? 'Folder' : formatBytes(item.size)}</td>
             <td class="py-2.5 pr-4 text-right whitespace-nowrap">
-              <button onclick="event.stopPropagation(); togglePin('${item.id}')" class="p-1 ${item.pinned ? 'text-blue-400' : 'text-dim hover:text-main'}"><i data-lucide="pin" class="w-3.5 h-3.5"></i></button>
-              <button onclick="event.stopPropagation(); deleteItem('${item.id}')" class="p-1 text-dim hover:text-rose-400"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+              <button onclick="event.stopPropagation(); togglePin('${idJs}')" class="p-1 ${item.pinned ? 'text-blue-400' : 'text-dim hover:text-main'}"><i data-lucide="pin" class="w-3.5 h-3.5"></i></button>
+              <button onclick="event.stopPropagation(); deleteItem('${idJs}')" class="p-1 text-dim hover:text-rose-400"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
             </td>
-          </tr>`).join('')}</tbody></table>`;
+          </tr>`;
+        }).join('')}</tbody></table>`;
       }
     }
 
@@ -2080,21 +2134,23 @@
       const item = state.items.find(i => i.id === state.inspectedId);
       const box = document.getElementById('inspector-content');
       if (!item) { box.innerHTML = `<p class="text-xs text-dim text-center py-10">Select an item to inspect</p>`; return; }
+      const idJs = escapeJsStr(item.id);
+      const safeSrc = safeImgUrl(item.imgUrl);
       box.innerHTML = `
         <div class="space-y-4">
-          ${item.imgUrl ? `<img src="${item.imgUrl}" onclick="openPhotoViewer('${item.id}')" class="w-full h-40 object-cover rounded-2xl cursor-pointer border border-glass hover:opacity-90" />` : ''}
+          ${safeSrc ? `<img src="${escapeHtml(safeSrc)}" alt="${escapeHtml(item.name)}" onclick="openPhotoViewer('${idJs}')" class="w-full h-40 object-cover rounded-2xl cursor-pointer border border-glass hover:opacity-90" />` : ''}
           <div class="p-3.5 rounded-2xl glass-card space-y-1.5">
-            <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-500/20 text-blue-400">${item.isFolder?'FOLDER':(item.ext||'FILE')}</span>
-            <h3 class="text-sm font-bold text-main break-all">${item.name}</h3>
-            <p class="text-[11px] text-sub">${item.res?item.res+' · ':''}${formatBytes(item.size)} · ${item.modifiedLabel}</p>
+            <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-500/20 text-blue-400">${item.isFolder?'FOLDER':escapeHtml(item.ext||'FILE')}</span>
+            <h3 class="text-sm font-bold text-main break-all">${escapeHtml(item.name)}</h3>
+            <p class="text-[11px] text-sub">${item.res?escapeHtml(item.res)+' · ':''}${formatBytes(item.size)} · ${escapeHtml(item.modifiedLabel)}</p>
           </div>
           <div class="grid grid-cols-2 gap-2">
-            <button onclick="togglePin('${item.id}')" class="py-2 rounded-xl glass-card text-xs font-semibold ${item.pinned?'text-blue-400 border-blue-400/50':'text-main'}">${item.pinned?'Unpin':'Pin Item'}</button>
-            <button onclick="openRenameModal('${item.id}')" class="py-2 rounded-xl glass-card text-xs font-semibold text-main">Rename</button>
-            ${!item.isFolder?`<button onclick="${item.imgUrl?`openPhotoViewer('${item.id}')`:`openQuickLook('${item.id}')`}" class="py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold">${item.imgUrl?'View Photo':'Quick Look'}</button>`:''}
-            <button onclick="deleteItem('${item.id}')" class="py-2 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 text-xs font-semibold">Delete</button>
+            <button onclick="togglePin('${idJs}')" class="py-2 rounded-xl glass-card text-xs font-semibold ${item.pinned?'text-blue-400 border-blue-400/50':'text-main'}">${item.pinned?'Unpin':'Pin Item'}</button>
+            <button onclick="openRenameModal('${idJs}')" class="py-2 rounded-xl glass-card text-xs font-semibold text-main">Rename</button>
+            ${!item.isFolder?`<button onclick="${safeSrc?`openPhotoViewer('${idJs}')`:`openQuickLook('${idJs}')`}" class="py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold">${safeSrc?'View Photo':'Quick Look'}</button>`:''}
+            <button onclick="deleteItem('${idJs}')" class="py-2 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 text-xs font-semibold">Delete</button>
           </div>
-          ${item.content?`<pre class="p-3 rounded-2xl bg-black/20 border border-glass font-mono-code text-[11px] text-sub whitespace-pre-wrap max-h-44 overflow-y-auto">${item.content}</pre>`:''}
+          ${item.content?`<pre class="p-3 rounded-2xl bg-black/20 border border-glass font-mono-code text-[11px] text-sub whitespace-pre-wrap max-h-44 overflow-y-auto">${escapeHtml(item.content)}</pre>`:''}
         </div>
       `;
     }
@@ -2139,42 +2195,56 @@
       if (!unpinned.length) {
         listEl.innerHTML = `<p class="text-xs text-dim text-center py-6">All folders are already pinned!</p>`;
       } else {
-        listEl.innerHTML = unpinned.map(f => `
+        listEl.innerHTML = unpinned.map(f => {
+          const idJs = escapeJsStr(f.id);
+          return `
           <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl glass-card">
             <div class="flex items-center gap-2.5 min-w-0">
-              <div class="w-8 h-8 rounded-lg ${f.accent || 'bg-blue-500/20 text-blue-400'} flex items-center justify-center shrink-0"><i data-lucide="${f.icon || 'folder'}" class="w-4 h-4"></i></div>
-              <span class="text-xs font-semibold text-main truncate">${f.name}</span>
+              <div class="w-8 h-8 rounded-lg ${escapeHtml(f.accent || 'bg-blue-500/20 text-blue-400')} flex items-center justify-center shrink-0"><i data-lucide="${safeIconName(f.icon,'folder')}" class="w-4 h-4"></i></div>
+              <span class="text-xs font-semibold text-main truncate">${escapeHtml(f.name)}</span>
             </div>
-            <button onclick="togglePin('${f.id}')" class="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold shrink-0">Pin</button>
+            <button onclick="togglePin('${idJs}')" class="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold shrink-0">Pin</button>
           </div>
-        `).join('');
+        `;
+        }).join('');
       }
       lucide.createIcons();
     }
 
     function deleteItem(id) {
       const i = state.items.find(x => x.id === id); if (!i) return;
-      if (i.trashed) { state.items = state.items.filter(x => x.id !== id && x.parentId !== id); showToast(`Deleted "${i.name}" permanently`, 'danger'); }
+      if (i.trashed) {
+        state.items.filter(x => x.id === id || x.parentId === id).forEach(x => revokeObjectUrl(x.imgUrl));
+        state.items = state.items.filter(x => x.id !== id && x.parentId !== id);
+        showToast(`Deleted "${i.name}" permanently`, 'danger');
+      }
       else { i.trashed = true; showToast(`Moved "${i.name}" to Trash`, 'danger', () => restoreItem(id)); }
       renderAll();
     }
     function restoreItem(id) { const i = state.items.find(x => x.id === id); if (i) { i.trashed = false; showToast(`Restored "${i.name}"`, 'success'); renderAll(); } }
-    function emptyTrash() { state.items = state.items.filter(i => !i.trashed); showToast('Trash emptied permanently', 'danger'); renderAll(); }
+    function emptyTrash() {
+      state.items.filter(i => i.trashed).forEach(i => revokeObjectUrl(i.imgUrl));
+      state.items = state.items.filter(i => !i.trashed);
+      showToast('Trash emptied permanently', 'danger');
+      renderAll();
+    }
 
     function openItemContextMenu(e, id, source) {
       if (rDrag.triggered) { e.preventDefault(); return; }
       e.preventDefault(); e.stopPropagation();
       const item = state.items.find(i => i.id === id); if (!item) return;
+      const idJs = escapeJsStr(id);
+      const safeSrc = safeImgUrl(item.imgUrl);
       const menu = document.getElementById('context-menu');
       menu.innerHTML = item.trashed ? `
-        <button onclick="restoreItem('${id}'); closeMenus();" class="w-full flex items-center gap-2 px-3 py-2 text-emerald-400 hover:bg-white/10"><i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i> Restore</button>
-        <button onclick="deleteItem('${id}'); closeMenus();" class="w-full flex items-center gap-2 px-3 py-2 text-rose-400 hover:bg-white/10"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Delete Forever</button>
+        <button onclick="restoreItem('${idJs}'); closeMenus();" class="w-full flex items-center gap-2 px-3 py-2 text-emerald-400 hover:bg-white/10"><i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i> Restore</button>
+        <button onclick="deleteItem('${idJs}'); closeMenus();" class="w-full flex items-center gap-2 px-3 py-2 text-rose-400 hover:bg-white/10"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Delete Forever</button>
       ` : `
-        <button onclick="${item.isFolder?(source==='thispc'?`pcOpenFolder('${id}')`:`openFolder('${id}')`):item.imgUrl?`openPhotoViewer('${id}')`:`openQuickLook('${id}')`}; closeMenus();" class="w-full flex items-center gap-2 px-3 py-2 text-main hover:bg-white/10"><i data-lucide="${item.isFolder?'folder-open':'eye'}" class="w-3.5 h-3.5 text-blue-400"></i> ${item.isFolder?'Open':item.imgUrl?'Open Photo':'Quick Look'}</button>
-        <button onclick="togglePin('${id}'); closeMenus();" class="w-full flex items-center gap-2 px-3 py-2 text-main hover:bg-white/10"><i data-lucide="pin" class="w-3.5 h-3.5 text-blue-400"></i> ${item.pinned?'Unpin':'Pin'}</button>
-        <button onclick="openRenameModal('${id}'); closeMenus();" class="w-full flex items-center gap-2 px-3 py-2 text-main hover:bg-white/10"><i data-lucide="pencil" class="w-3.5 h-3.5 text-sub"></i> Rename</button>
+        <button onclick="${item.isFolder?(source==='thispc'?`pcOpenFolder('${idJs}')`:`openFolder('${idJs}')`):safeSrc?`openPhotoViewer('${idJs}')`:`openQuickLook('${idJs}')`}; closeMenus();" class="w-full flex items-center gap-2 px-3 py-2 text-main hover:bg-white/10"><i data-lucide="${item.isFolder?'folder-open':'eye'}" class="w-3.5 h-3.5 text-blue-400"></i> ${item.isFolder?'Open':safeSrc?'Open Photo':'Quick Look'}</button>
+        <button onclick="togglePin('${idJs}'); closeMenus();" class="w-full flex items-center gap-2 px-3 py-2 text-main hover:bg-white/10"><i data-lucide="pin" class="w-3.5 h-3.5 text-blue-400"></i> ${item.pinned?'Unpin':'Pin'}</button>
+        <button onclick="openRenameModal('${idJs}'); closeMenus();" class="w-full flex items-center gap-2 px-3 py-2 text-main hover:bg-white/10"><i data-lucide="pencil" class="w-3.5 h-3.5 text-sub"></i> Rename</button>
         <div class="my-1 border-t border-glass"></div>
-        <button onclick="deleteItem('${id}'); closeMenus();" class="w-full flex items-center gap-2 px-3 py-2 text-rose-400 hover:bg-rose-500/10"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Delete</button>
+        <button onclick="deleteItem('${idJs}'); closeMenus();" class="w-full flex items-center gap-2 px-3 py-2 text-rose-400 hover:bg-rose-500/10"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Delete</button>
       `;
       showMenuAt(menu, e.clientX, e.clientY);
     }
@@ -2182,9 +2252,10 @@
     function openCanvasContextMenu(e, target) {
       if (rDrag.triggered || e.target.closest('[oncontextmenu*="openItemContextMenu"]')) { e.preventDefault(); return; }
       e.preventDefault();
+      const targetJs = escapeJsStr(target);
       const menu = document.getElementById('context-menu');
       menu.innerHTML = `
-        <button onclick="openNewFolderModal('${target}'); closeMenus();" class="w-full flex items-center gap-2 px-3 py-2 text-main hover:bg-white/10"><i data-lucide="folder-plus" class="w-3.5 h-3.5 text-blue-400"></i> New Folder</button>
+        <button onclick="openNewFolderModal('${targetJs}'); closeMenus();" class="w-full flex items-center gap-2 px-3 py-2 text-main hover:bg-white/10"><i data-lucide="folder-plus" class="w-3.5 h-3.5 text-blue-400"></i> New Folder</button>
         <button onclick="simulateDownload(); closeMenus();" class="w-full flex items-center gap-2 px-3 py-2 text-main hover:bg-white/10"><i data-lucide="upload" class="w-3.5 h-3.5 text-emerald-400"></i> Simulate Download</button>
         <button onclick="renderAll(); closeMenus();" class="w-full flex items-center gap-2 px-3 py-2 text-main hover:bg-white/10"><i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-sub"></i> Refresh</button>
       `;
@@ -2200,13 +2271,15 @@
         const isImg = f.type?.startsWith('image/') || ['PNG', 'JPG', 'JPEG', 'WEBP', 'GIF'].includes(ext);
         const destId = explicitDest || (isImg ? 'f-photos' : 'f-inbox');
         const dest = state.items.find(i => i.id === destId);
+        let objUrl = null;
+        if (isImg && f instanceof File) { objUrl = URL.createObjectURL(f); _objectUrls.add(objUrl); }
         const item = {
           id: 'file-' + Date.now() + Math.random().toString(36).slice(2, 5),
           parentId: destId, name: f.name, isFolder: false,
           type: isImg ? 'media' : ['HTML', 'JS', 'PY'].includes(ext) ? 'code' : 'pdf',
           ext, size: f.size || 1500000, modified: Date.now(), modifiedLabel: 'Just now',
           pinned: false, starred: false, trashed: false,
-          imgUrl: isImg && f instanceof File ? URL.createObjectURL(f) : f.imgUrl || null,
+          imgUrl: objUrl || f.imgUrl || null,
           content: f.content || `Uploaded ${f.name}`
         };
         state.items.unshift(item);
@@ -2265,7 +2338,19 @@
     function bulkDelete() { Array.from(state.selectedIds).forEach(id => deleteItem(id)); clearSelection(); }
     function openRenameModal(id) { const i = state.items.find(x => x.id === id); if (!i) return; state.renamingId = id; document.getElementById('rename-input').value = i.name; document.getElementById('rename-modal').classList.remove('hidden'); }
     function confirmRename() { const v = document.getElementById('rename-input').value.trim(); const i = state.items.find(x => x.id === state.renamingId); if (i && v) { i.name = v; renderAll(); } closeModal('rename-modal'); }
-    function openQuickLook(id) { const i = state.items.find(x => x.id === id); if (!i || i.isFolder) return; if (i.imgUrl) { openPhotoViewer(id); return; } document.getElementById('ql-title').textContent = i.name; document.getElementById('ql-badge').textContent = i.ext || 'FILE'; document.getElementById('ql-body').innerHTML = `<pre class="p-4 rounded-2xl bg-black/25 border border-glass font-mono-code text-xs sm:text-sm text-main whitespace-pre-wrap leading-7">${i.content || 'No preview available.'}</pre>`; document.getElementById('quicklook-modal').classList.remove('hidden'); }
+    function openQuickLook(id) {
+      const i = state.items.find(x => x.id === id); if (!i || i.isFolder) return;
+      if (i.imgUrl) { openPhotoViewer(id); return; }
+      document.getElementById('ql-title').textContent = i.name;
+      document.getElementById('ql-badge').textContent = i.ext || 'FILE';
+      const pre = document.createElement('pre');
+      pre.className = 'p-4 rounded-2xl bg-black/25 border border-glass font-mono-code text-xs sm:text-sm text-main whitespace-pre-wrap leading-7';
+      pre.textContent = i.content || 'No preview available.';
+      const body = document.getElementById('ql-body');
+      body.textContent = '';
+      body.appendChild(pre);
+      document.getElementById('quicklook-modal').classList.remove('hidden');
+    }
     function toggleInspector(f) { state.inspectorOpen = typeof f === 'boolean' ? f : !state.inspectorOpen; renderInspector(); lucide.createIcons(); }
     function toggleMobileSidebar(o) { if (window.innerWidth < 1024) toggleSidebar(o); }
     function toggleScratchpad(o) { document.getElementById('scratchpad-drawer').classList.toggle('hidden', !o); if (o) document.getElementById('scratchpad-textarea').value = state.scratchpad; }
@@ -2275,8 +2360,16 @@
       const box = document.getElementById('toast-container');
       const el = document.createElement('div');
       el.className = 'animate-toast pointer-events-auto glass-modal px-3.5 py-2.5 rounded-xl text-xs font-semibold text-main flex items-center gap-2.5';
-      el.innerHTML = `<span>${msg}</span>${undoFn ? `<button class="text-blue-400 hover:underline font-bold">Undo</button>` : ''}`;
-      if (undoFn) el.querySelector('button').onclick = () => { undoFn(); el.remove(); };
+      const span = document.createElement('span');
+      span.textContent = String(msg ?? '');
+      el.appendChild(span);
+      if (undoFn) {
+        const btn = document.createElement('button');
+        btn.className = 'text-blue-400 hover:underline font-bold';
+        btn.textContent = 'Undo';
+        btn.onclick = () => { undoFn(); el.remove(); };
+        el.appendChild(btn);
+      }
       box.appendChild(el);
       setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity 0.2s'; setTimeout(() => el.remove(), 220); }, 3200);
     }

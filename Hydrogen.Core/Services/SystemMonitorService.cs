@@ -161,20 +161,24 @@ public sealed class SystemMonitorService
             return results;
         }
 
+        string windowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows).ToLowerInvariant();
         foreach (var proc in processes)
         {
             try
             {
                 string name = proc.ProcessName;
-                if (CriticalSystemProcesses.Contains(name))
+                string exePath = TryGetProcessPath(proc);
+                string lowerPath = exePath.ToLowerInvariant();
+
+                // Only exempt critical system processes if running from Windows dir (or unreadable protected path)
+                if (CriticalSystemProcesses.Contains(name) &&
+                    (string.IsNullOrEmpty(lowerPath) || (!string.IsNullOrEmpty(windowsDir) && lowerPath.StartsWith(windowsDir + "\\", StringComparison.Ordinal))))
                 {
                     continue;
                 }
 
                 double ramMb = Math.Round(proc.WorkingSet64 / (1024.0 * 1024.0), 1);
                 bool hasWindow = proc.MainWindowHandle != IntPtr.Zero;
-                string exePath = TryGetProcessPath(proc);
-                string lowerPath = exePath.ToLowerInvariant();
 
                 string category = "Background";
                 string risk = "Low";
@@ -204,7 +208,8 @@ public sealed class SystemMonitorService
                 else if (!hasWindow && !string.IsNullOrEmpty(lowerPath) &&
                          lowerPath.Contains("\\appdata\\", StringComparison.Ordinal) &&
                          !lowerPath.Contains("\\antigravity\\", StringComparison.Ordinal) &&
-                         !lowerPath.Contains("\\hydrogen", StringComparison.Ordinal) &&
+                         !lowerPath.Contains("\\hydrogensuite\\", StringComparison.Ordinal) &&
+                         !lowerPath.Contains("\\hydrogen\\", StringComparison.Ordinal) &&
                          ramMb >= 30)
                 {
                     category = "AppData Background";
@@ -245,7 +250,7 @@ public sealed class SystemMonitorService
             .ToList();
     }
 
-    public (bool Ok, string Message) TerminateBackgroundProcess(int pid)
+    public (bool Ok, string Message) TerminateBackgroundProcess(int pid, string? expectedName = null, string? expectedPath = null)
     {
         if (pid <= 4 || pid == Environment.ProcessId)
         {
@@ -255,9 +260,28 @@ public sealed class SystemMonitorService
         try
         {
             using var proc = Process.GetProcessById(pid);
-            if (CriticalSystemProcesses.Contains(proc.ProcessName))
+            string exePath = TryGetProcessPath(proc);
+            string windowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows).ToLowerInvariant();
+            string lowerPath = exePath.ToLowerInvariant();
+
+            if (CriticalSystemProcesses.Contains(proc.ProcessName) &&
+                (string.IsNullOrEmpty(lowerPath) || (!string.IsNullOrEmpty(windowsDir) && lowerPath.StartsWith(windowsDir + "\\", StringComparison.Ordinal))))
             {
                 return (false, $"'{proc.ProcessName}' is a protected system process.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(expectedName) &&
+                !string.Equals(proc.ProcessName, expectedName, StringComparison.OrdinalIgnoreCase))
+            {
+                return (false, $"Process {pid} changed (expected '{expectedName}', found '{proc.ProcessName}').");
+            }
+
+            if (!string.IsNullOrWhiteSpace(expectedPath) &&
+                !string.Equals(expectedPath, "Protected / System", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrEmpty(exePath) &&
+                !string.Equals(exePath, expectedPath, StringComparison.OrdinalIgnoreCase))
+            {
+                return (false, $"Process {pid} executable no longer matches.");
             }
 
             string name = proc.ProcessName;

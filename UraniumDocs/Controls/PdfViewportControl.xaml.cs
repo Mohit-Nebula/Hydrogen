@@ -200,21 +200,33 @@ public sealed partial class PdfViewportControl : UserControl
     public void ClearDocument()
     {
         _renderCts?.Cancel();
-        _renderCts?.Dispose();
         _renderCts = null;
 
         _scrollDebounceCts?.Cancel();
-        _scrollDebounceCts?.Dispose();
         _scrollDebounceCts = null;
 
         _selectionPreviewCts?.Cancel();
-        _selectionPreviewCts?.Dispose();
         _selectionPreviewCts = null;
+
+        _selectedAnnot = null;
+        _isMovingSelectedAnnot = false;
+        _dragSlot = null;
+        _eraserHoverSlot = null;
+        _eraserHoverAnnot = null;
+        _inlineTargetAnnot = null;
+        _previewPolyline = null;
+        _previewShape = null;
+        _activeStrokeNorm.Clear();
 
         DismissSelectionAndPopups();
 
         foreach (var slot in _slots)
         {
+            slot.DrawingCanvas.PointerPressed -= OnPageCanvasPointerPressed;
+            slot.DrawingCanvas.PointerMoved -= OnPageCanvasPointerMoved;
+            slot.DrawingCanvas.PointerReleased -= OnPageCanvasPointerReleased;
+            slot.DrawingCanvas.PointerCanceled -= OnPageCanvasPointerCanceled;
+            slot.DrawingCanvas.DoubleTapped -= OnPageCanvasDoubleTapped;
             slot.PageImage.Source = null;
         }
 
@@ -231,29 +243,16 @@ public sealed partial class PdfViewportControl : UserControl
         _session = session;
         _readingMode = readingMode;
 
-        if (_pdfium is null || session.DocumentHandle == IntPtr.Zero)
+        if (_pdfium is null || session.DocumentHandle == IntPtr.Zero || session.TotalPages <= 0)
         {
             return;
         }
 
-        var pageSizes = await Task.Run(() =>
-        {
-            var list = new List<(float WidthPt, float HeightPt)>(session.TotalPages);
-            for (int i = 0; i < session.TotalPages; i++)
-            {
-                if (PdfiumNative.FPDF_GetPageSizeByIndexF(session.DocumentHandle, i, out var sz) != 0)
-                {
-                    list.Add((Math.Max(72f, sz.width), Math.Max(72f, sz.height)));
-                }
-                else
-                {
-                    list.Add((595f, 842f));
-                }
-            }
-            return list;
-        });
+        var capturedHandle = session.DocumentHandle;
+        var capturedCount = session.TotalPages;
+        var pageSizes = await _pdfium.GetPageSizesAsync(capturedHandle, capturedCount);
 
-        if (!ReferenceEquals(_session, session))
+        if (!ReferenceEquals(_session, session) || session.DocumentHandle != capturedHandle)
         {
             return;
         }
@@ -594,7 +593,7 @@ public sealed partial class PdfViewportControl : UserControl
 
     private double EstimatePageTopOffset(int pageIndex)
     {
-        double y = 18; // Top padding of PagesStack
+        double y = PagesStack.Padding.Top;
         double spacing = 14;
         for (int i = 0; i < pageIndex && i < _slots.Count; i++)
         {
@@ -608,7 +607,7 @@ public sealed partial class PdfViewportControl : UserControl
         if (_slots.Count == 0) return 0;
 
         double viewMid = PdfScrollViewer.VerticalOffset + (Math.Max(200, PdfScrollViewer.ViewportHeight) * 0.45);
-        double y = 18;
+        double y = PagesStack.Padding.Top;
         double spacing = 14;
 
         for (int i = 0; i < _slots.Count; i++)
@@ -633,11 +632,6 @@ public sealed partial class PdfViewportControl : UserControl
 
         SelectionMiniBar.Visibility = Visibility.Collapsed;
 
-        if (_session.ZoomMode != PdfZoomMode.Custom && !e.IsIntermediate)
-        {
-            // Keep FitWidth/FitPage responsive on resize if needed
-        }
-
         int current = FindPrimaryVisiblePageIndex();
         _session.CurrentPageIndex = current;
         _session.ScrollOffsetY = PdfScrollViewer.VerticalOffset;
@@ -652,13 +646,13 @@ public sealed partial class PdfViewportControl : UserControl
     private void ScheduleRender(bool immediate)
     {
         _scrollDebounceCts?.Cancel();
-        _scrollDebounceCts?.Dispose();
         var debounceCts = new CancellationTokenSource();
         _scrollDebounceCts = debounceCts;
+        var token = debounceCts.Token;
 
         if (immediate)
         {
-            _ = RenderSlidingWindowAsync(debounceCts.Token);
+            _ = RenderSlidingWindowAsync();
             return;
         }
 
@@ -666,12 +660,12 @@ public sealed partial class PdfViewportControl : UserControl
         {
             try
             {
-                await Task.Delay(45, debounceCts.Token).ConfigureAwait(false);
+                await Task.Delay(45, token).ConfigureAwait(false);
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (!debounceCts.IsCancellationRequested)
+                    if (ReferenceEquals(_scrollDebounceCts, debounceCts))
                     {
-                        _ = RenderSlidingWindowAsync(debounceCts.Token);
+                        _ = RenderSlidingWindowAsync();
                     }
                 });
             }
@@ -679,19 +673,25 @@ public sealed partial class PdfViewportControl : UserControl
             {
                 // Superseded by newer scroll tick
             }
+            finally
+            {
+                debounceCts.Dispose();
+            }
         });
     }
 
-    private async Task RenderSlidingWindowAsync(CancellationToken outerToken)
+    private async Task RenderSlidingWindowAsync()
     {
         if (_pdfium is null || _session is null || _session.DocumentHandle == IntPtr.Zero || _slots.Count == 0)
         {
             return;
         }
 
+        var session = _session;
+        var docHandle = session.DocumentHandle;
+
         _renderCts?.Cancel();
-        _renderCts?.Dispose();
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(outerToken);
+        var cts = new CancellationTokenSource();
         _renderCts = cts;
         var ct = cts.Token;
 
@@ -780,7 +780,7 @@ public sealed partial class PdfViewportControl : UserControl
             try
             {
                 using var rendered = await _pdfium.RenderPageAsync(
-                    _session.DocumentHandle,
+                    docHandle,
                     pageIdx,
                     fullW,
                     fullH,
@@ -792,9 +792,16 @@ public sealed partial class PdfViewportControl : UserControl
                     _readingMode,
                     ct);
 
-                if (rendered is null || ct.IsCancellationRequested || !ReferenceEquals(_renderCts, cts))
+                if (ct.IsCancellationRequested || !ReferenceEquals(_renderCts, cts) ||
+                    !ReferenceEquals(_session, session) || session.DocumentHandle != docHandle ||
+                    !_slots.Contains(slot))
                 {
                     return;
+                }
+
+                if (rendered is null)
+                {
+                    continue;
                 }
 
                 var wb = new WriteableBitmap(rendered.Width, rendered.Height);
@@ -804,7 +811,9 @@ public sealed partial class PdfViewportControl : UserControl
                 }
                 wb.Invalidate();
 
-                if (ct.IsCancellationRequested || !ReferenceEquals(_renderCts, cts))
+                if (ct.IsCancellationRequested || !ReferenceEquals(_renderCts, cts) ||
+                    !ReferenceEquals(_session, session) || session.DocumentHandle != docHandle ||
+                    !_slots.Contains(slot))
                 {
                     return;
                 }
@@ -838,6 +847,7 @@ public sealed partial class PdfViewportControl : UserControl
                 // Skip unreadable page
             }
         }
+        cts.Dispose();
     }
 
     private void OnViewportPointerWheelChanged(object sender, PointerRoutedEventArgs e)
@@ -866,6 +876,7 @@ public sealed partial class PdfViewportControl : UserControl
         _slots[pageIndex].HeightPt = Math.Max(72f, heightPt);
         _slots[pageIndex].RenderedKey = string.Empty;
         UpdateAllSlotDimensions();
+        RedrawAllSearchHighlights();
         InvalidatePageAndRender(pageIndex);
     }
 
@@ -1043,9 +1054,15 @@ public sealed partial class PdfViewportControl : UserControl
     private async Task RefreshPageAnnotationCacheAsync(int pageIndex)
     {
         if (_pdfium is null || _session is null || _session.DocumentHandle == IntPtr.Zero) return;
+        var session = _session;
+        var docHandle = session.DocumentHandle;
         try
         {
-            var annots = await _pdfium.GetPageAnnotationsAsync(_session.DocumentHandle, pageIndex);
+            var annots = await _pdfium.GetPageAnnotationsAsync(docHandle, pageIndex);
+            if (!ReferenceEquals(_session, session) || session.DocumentHandle != docHandle)
+            {
+                return;
+            }
             _pageAnnotations[pageIndex] = annots.ToList();
         }
         catch
@@ -1081,92 +1098,109 @@ public sealed partial class PdfViewportControl : UserControl
 
     private async void OnPageCanvasPointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        Activated?.Invoke(this, EventArgs.Empty);
-
-        if (_pdfium is null || _session is null || _session.DocumentHandle == IntPtr.Zero) return;
-        if (sender is not Canvas canvas || canvas.Tag is not PageSlot slot) return;
-
-        var ptProps = e.GetCurrentPoint(canvas).Properties;
-        if (!ptProps.IsLeftButtonPressed) return;
-
-        Point pt = e.GetCurrentPoint(canvas).Position;
-        var (nx, ny) = ToNorm(slot, pt);
-
-        if (!_pageAnnotations.ContainsKey(slot.PageIndex))
+        try
         {
-            await RefreshPageAnnotationCacheAsync(slot.PageIndex);
-        }
+            Activated?.Invoke(this, EventArgs.Empty);
 
-        // Eraser tool: instant delete of clicked annotation
-        if (_activeTool == PdfEditorTool.Eraser)
-        {
-            var hit = HitTestAnnotation(slot.PageIndex, nx, ny);
-            if (hit is not null)
+            if (_pdfium is null || _session is null || _session.DocumentHandle == IntPtr.Zero) return;
+            if (sender is not Canvas canvas || canvas.Tag is not PageSlot slot) return;
+
+            var session = _session;
+            var docHandle = session.DocumentHandle;
+            var ptProps = e.GetCurrentPoint(canvas).Properties;
+            if (!ptProps.IsLeftButtonPressed) return;
+
+            Point pt = e.GetCurrentPoint(canvas).Position;
+            var (nx, ny) = ToNorm(slot, pt);
+
+            if (!_pageAnnotations.ContainsKey(slot.PageIndex))
             {
-                await DeleteAnnotationAsync(slot.PageIndex, hit.Key, hit.AnnotIndex);
+                await RefreshPageAnnotationCacheAsync(slot.PageIndex);
+                if (!ReferenceEquals(_session, session) || session.DocumentHandle != docHandle || !_slots.Contains(slot))
+                {
+                    return;
+                }
             }
-            return;
-        }
 
-        // Sticky Note tool: open inline note editor right away
-        if (_activeTool == PdfEditorTool.StickyNote)
-        {
-            var existing = HitTestAnnotation(slot.PageIndex, nx, ny);
-            OpenInlinePopup(slot, pt, nx, ny, 0.24, 0.12, isSticky: true, editingAnnot: existing);
-            e.Handled = true;
-            return;
-        }
-
-        // Select tool: check if user clicked an existing annotation to select/move it
-        if (_activeTool == PdfEditorTool.Select)
-        {
-            DismissSelectionAndPopups();
-            var hit = HitTestAnnotation(slot.PageIndex, nx, ny);
-            if (hit is not null)
+            // Eraser tool: instant delete of clicked annotation
+            if (_activeTool == PdfEditorTool.Eraser)
             {
-                _selectedAnnot = hit;
-                _isMovingSelectedAnnot = true;
-                RedrawAllSearchHighlights();
+                var hit = HitTestAnnotation(slot.PageIndex, nx, ny);
+                if (hit is not null)
+                {
+                    await DeleteAnnotationAsync(slot.PageIndex, hit.Key, hit.AnnotIndex);
+                }
+                return;
+            }
+
+            // Sticky Note tool: open inline note editor right away
+            if (_activeTool == PdfEditorTool.StickyNote)
+            {
+                var existing = HitTestAnnotation(slot.PageIndex, nx, ny);
+                OpenInlinePopup(slot, pt, nx, ny, 0.24, 0.12, isSticky: true, editingAnnot: existing);
+                e.Handled = true;
+                return;
+            }
+
+            // Select tool: check if user clicked an existing annotation to select/move it
+            if (_activeTool == PdfEditorTool.Select)
+            {
+                DismissSelectionAndPopups();
+                var hit = HitTestAnnotation(slot.PageIndex, nx, ny);
+                if (hit is not null)
+                {
+                    _selectedAnnot = hit;
+                    _isMovingSelectedAnnot = true;
+                    RedrawAllSearchHighlights();
+                }
+                else
+                {
+                    _selectedAnnot = null;
+                    _isMovingSelectedAnnot = false;
+                }
             }
             else
             {
-                _selectedAnnot = null;
-                _isMovingSelectedAnnot = false;
+                DismissSelectionAndPopups();
             }
-        }
-        else
-        {
-            DismissSelectionAndPopups();
-        }
 
-        _dragSlot = slot;
-        _dragPointerId = e.Pointer.PointerId;
-        _dragStartDip = pt;
-        _dragCurrentDip = pt;
-        _lastStrokeDip = pt;
-        _dragIsSmartMarkerFallback = false;
-        _activeStrokeNorm.Clear();
-        _activeStrokeNorm.Add((nx, ny));
-        canvas.CapturePointer(e.Pointer);
+            _dragSlot = slot;
+            _dragPointerId = e.Pointer.PointerId;
+            _dragStartDip = pt;
+            _dragCurrentDip = pt;
+            _lastStrokeDip = pt;
+            _dragIsSmartMarkerFallback = false;
+            _activeStrokeNorm.Clear();
+            _activeStrokeNorm.Add((nx, ny));
+            canvas.CapturePointer(e.Pointer);
 
-        // Text-markup tools check whether text layer exists at cursor (scanned PDF smart fallback!)
-        if (_activeTool == PdfEditorTool.Highlight)
-        {
-            bool hasText = await _pdfium.HasSelectableTextAtPointAsync(_session.DocumentHandle, slot.PageIndex, nx, ny);
-            if (!hasText && _dragSlot == slot)
+            // Text-markup tools check whether text layer exists at cursor (scanned PDF smart fallback!)
+            if (_activeTool == PdfEditorTool.Highlight)
             {
-                _dragIsSmartMarkerFallback = true;
-                StatusMessage?.Invoke(this, "Scanned/non-text region detected — Scanned Marker active");
+                bool hasText = await _pdfium.HasSelectableTextAtPointAsync(docHandle, slot.PageIndex, nx, ny);
+                if (!ReferenceEquals(_session, session) || session.DocumentHandle != docHandle || !_slots.Contains(slot))
+                {
+                    return;
+                }
+                if (!hasText && _dragSlot == slot)
+                {
+                    _dragIsSmartMarkerFallback = true;
+                    StatusMessage?.Invoke(this, "Scanned/non-text region detected — Scanned Marker active");
+                }
+            }
+
+            if (_activeTool is PdfEditorTool.Pen or PdfEditorTool.MarkerInk || _dragIsSmartMarkerFallback)
+            {
+                StartLiveInkPolyline(slot, pt);
+            }
+            else if (_activeTool is PdfEditorTool.MarkerBox or PdfEditorTool.Whiteout or PdfEditorTool.Rectangle or PdfEditorTool.Circle or PdfEditorTool.Line)
+            {
+                StartLiveShapePreview(slot, pt);
             }
         }
-
-        if (_activeTool is PdfEditorTool.Pen or PdfEditorTool.MarkerInk || _dragIsSmartMarkerFallback)
+        catch (Exception ex)
         {
-            StartLiveInkPolyline(slot, pt);
-        }
-        else if (_activeTool is PdfEditorTool.MarkerBox or PdfEditorTool.Whiteout or PdfEditorTool.Rectangle or PdfEditorTool.Circle or PdfEditorTool.Line)
-        {
-            StartLiveShapePreview(slot, pt);
+            StatusMessage?.Invoke(this, $"Pointer action failed: {ex.Message}");
         }
     }
 
@@ -1250,212 +1284,227 @@ public sealed partial class PdfViewportControl : UserControl
 
     private async void OnPageCanvasPointerReleased(object sender, PointerRoutedEventArgs e)
     {
-        if (_dragSlot is null || e.Pointer.PointerId != _dragPointerId) return;
-
-        var slot = _dragSlot;
-        Point startDip = _dragStartDip;
-        Point endDip = new(
-            Math.Clamp(e.GetCurrentPoint(slot.DrawingCanvas).Position.X, 0, slot.ScaledWidth),
-            Math.Clamp(e.GetCurrentPoint(slot.DrawingCanvas).Position.Y, 0, slot.ScaledHeight));
-        bool wasSmartMarker = _dragIsSmartMarkerFallback;
-
-        ReleaseActiveDrag(slot, e.Pointer);
-
-        if (_pdfium is null || _session is null || _session.DocumentHandle == IntPtr.Zero) return;
-
-        var (snx, sny) = ToNorm(slot, startDip);
-        var (enx, eny) = ToNorm(slot, endDip);
-        double dx = endDip.X - startDip.X;
-        double dy = endDip.Y - startDip.Y;
-        double distDip = Math.Sqrt((dx * dx) + (dy * dy));
-
-        // Finish moving an existing annotation
-        if (_activeTool == PdfEditorTool.Select && _isMovingSelectedAnnot && _selectedAnnot is not null)
+        try
         {
-            _isMovingSelectedAnnot = false;
-            ClearPreviewShapes(slot);
-            if (distDip >= 4)
+            if (_dragSlot is null || e.Pointer.PointerId != _dragPointerId) return;
+
+            var slot = _dragSlot;
+            Point startDip = _dragStartDip;
+            Point endDip = new(
+                Math.Clamp(e.GetCurrentPoint(slot.DrawingCanvas).Position.X, 0, slot.ScaledWidth),
+                Math.Clamp(e.GetCurrentPoint(slot.DrawingCanvas).Position.Y, 0, slot.ScaledHeight));
+            bool wasSmartMarker = _dragIsSmartMarkerFallback;
+
+            ReleaseActiveDrag(slot, e.Pointer);
+
+            if (_pdfium is null || _session is null || _session.DocumentHandle == IntPtr.Zero) return;
+
+            var session = _session;
+            var docHandle = session.DocumentHandle;
+
+            var (snx, sny) = ToNorm(slot, startDip);
+            var (enx, eny) = ToNorm(slot, endDip);
+            double dx = endDip.X - startDip.X;
+            double dy = endDip.Y - startDip.Y;
+            double distDip = Math.Sqrt((dx * dx) + (dy * dy));
+
+            // Finish moving an existing annotation
+            if (_activeTool == PdfEditorTool.Select && _isMovingSelectedAnnot && _selectedAnnot is not null)
             {
-                double dnx = enx - snx;
-                double dny = eny - sny;
-                var target = _selectedAnnot;
-                if (await _pdfium.MoveAnnotationAsync(_session.DocumentHandle, target.PageIndex, target.Key, target.AnnotIndex, dnx, dny))
+                _isMovingSelectedAnnot = false;
+                ClearPreviewShapes(slot);
+                if (distDip >= 4)
                 {
-                    _session.UndoStack.Push(new PdfAnnotEditAction
+                    double dnx = enx - snx;
+                    double dny = eny - sny;
+                    var target = _selectedAnnot;
+                    if (await _pdfium.MoveAnnotationAsync(docHandle, target.PageIndex, target.Key, target.AnnotIndex, dnx, dny) &&
+                        ReferenceEquals(_session, session) && session.DocumentHandle == docHandle)
                     {
-                        Kind = PdfAnnotActionKind.MoveAnnot,
-                        PageIndex = target.PageIndex,
-                        AnnotKey = target.Key,
-                        AnnotIndex = target.AnnotIndex,
-                        DeltaNormX = dnx,
-                        DeltaNormY = dny
-                    });
-                    _session.RedoStack.Clear();
-                    MarkSessionModified(slot.PageIndex, $"Moved {target.SubtypeLabel}");
+                        session.UndoStack.Push(new PdfAnnotEditAction
+                        {
+                            Kind = PdfAnnotActionKind.MoveAnnot,
+                            PageIndex = target.PageIndex,
+                            AnnotKey = target.Key,
+                            AnnotIndex = target.AnnotIndex,
+                            DeltaNormX = dnx,
+                            DeltaNormY = dny
+                        });
+                        session.RedoStack.Clear();
+                        MarkSessionModified(slot.PageIndex, $"Moved {target.SubtypeLabel}");
+                    }
                 }
-            }
-            return;
-        }
-
-        // FreeText tool: click or drag opens inline input positioned cleanly at box
-        if (_activeTool == PdfEditorTool.FreeText)
-        {
-            double boxW = Math.Abs(enx - snx);
-            double boxH = Math.Abs(eny - sny);
-            OpenInlinePopup(
-                slot,
-                new Point(Math.Min(startDip.X, endDip.X), Math.Min(startDip.Y, endDip.Y)),
-                Math.Min(snx, enx),
-                Math.Min(sny, eny),
-                boxW >= 0.08 ? boxW : 0.28,
-                boxH >= 0.04 ? boxH : 0.08,
-                isSticky: false,
-                editingAnnot: null);
-            return;
-        }
-
-        // Ink Pen or Scanned-PDF Marker
-        if (_activeTool is PdfEditorTool.Pen or PdfEditorTool.MarkerInk || wasSmartMarker)
-        {
-            ClearPreviewShapes(slot);
-            if (_activeStrokeNorm.Count >= 2)
-            {
-                bool isMarker = _activeTool == PdfEditorTool.MarkerInk || wasSmartMarker;
-                byte alpha = isMarker ? _activeColor.HighlightAlpha : _activeColor.InkAlpha;
-                float widthPt = isMarker ? _highlighterWidthPt : _strokeWidthPt;
-                string subj = isMarker ? "Marker" : "Pen";
-                var smoothed = SmoothInkStroke(_activeStrokeNorm);
-                var strokeCopy = new List<IReadOnlyList<(double, double)>> { smoothed };
-
-                string? key = await _pdfium.AddInkAnnotationAsync(
-                    _session.DocumentHandle, slot.PageIndex, strokeCopy,
-                    _activeColor.R, _activeColor.G, _activeColor.B, alpha, widthPt, subj);
-
-                if (key is not null)
-                {
-                    _session.UndoStack.Push(new PdfAnnotEditAction
-                    {
-                        Kind = PdfAnnotActionKind.CreateInk,
-                        PageIndex = slot.PageIndex,
-                        AnnotKey = key,
-                        SubjLabel = subj,
-                        R = _activeColor.R,
-                        G = _activeColor.G,
-                        B = _activeColor.B,
-                        A = alpha,
-                        StrokeOrFontSizePt = widthPt,
-                        InkStrokesNorm = strokeCopy
-                    });
-                    _session.RedoStack.Clear();
-                    MarkSessionModified(slot.PageIndex, $"Added {subj}");
-                }
-            }
-            return;
-        }
-
-        // Geometric Shapes, Whiteout, and Scanned Marker Box
-        if (_activeTool is PdfEditorTool.MarkerBox or PdfEditorTool.Whiteout or PdfEditorTool.Rectangle or PdfEditorTool.Circle or PdfEditorTool.Line)
-        {
-            ClearPreviewShapes(slot);
-            if (distDip < 6) return;
-
-            int subtype = _activeTool switch
-            {
-                PdfEditorTool.Circle => PdfiumNative.FPDF_ANNOT_CIRCLE,
-                PdfEditorTool.Line => PdfiumNative.FPDF_ANNOT_LINE,
-                _ => PdfiumNative.FPDF_ANNOT_SQUARE
-            };
-
-            bool isWhiteout = _activeTool == PdfEditorTool.Whiteout;
-            bool isMarkerBox = _activeTool == PdfEditorTool.MarkerBox;
-
-            byte sr = isWhiteout ? (byte)255 : _activeColor.R;
-            byte sg = isWhiteout ? (byte)255 : _activeColor.G;
-            byte sb = isWhiteout ? (byte)255 : _activeColor.B;
-            byte sa = isMarkerBox ? _activeColor.HighlightAlpha : (byte)255;
-
-            bool hasFill = isWhiteout || isMarkerBox;
-            byte fr = sr, fg = sg, fb = sb, fa = isWhiteout ? (byte)255 : _activeColor.HighlightAlpha;
-            float borderW = isWhiteout || isMarkerBox ? 0f : _strokeWidthPt;
-            string subj = _activeTool switch
-            {
-                PdfEditorTool.Whiteout => "Whiteout",
-                PdfEditorTool.MarkerBox => "Marker Box",
-                PdfEditorTool.Circle => "Circle",
-                PdfEditorTool.Line => "Line",
-                _ => "Rectangle"
-            };
-
-            string? key = await _pdfium.AddShapeAnnotationAsync(
-                _session.DocumentHandle, slot.PageIndex, subtype,
-                snx, sny, enx, eny, sr, sg, sb, sa, hasFill, fr, fg, fb, fa, borderW, subj);
-
-            if (key is not null)
-            {
-                _session.UndoStack.Push(new PdfAnnotEditAction
-                {
-                    Kind = PdfAnnotActionKind.CreateShape,
-                    PageIndex = slot.PageIndex,
-                    AnnotKey = key,
-                    Subtype = subtype,
-                    SubjLabel = subj,
-                    R = sr,
-                    G = sg,
-                    B = sb,
-                    A = sa,
-                    HasFill = hasFill,
-                    FillR = fr,
-                    FillG = fg,
-                    FillB = fb,
-                    FillA = fa,
-                    StrokeOrFontSizePt = borderW,
-                    StartNormX = snx,
-                    StartNormY = sny,
-                    EndNormX = enx,
-                    EndNormY = eny
-                });
-                _session.RedoStack.Clear();
-                MarkSessionModified(slot.PageIndex, $"Added {subj}");
-            }
-            return;
-        }
-
-        // Text Selection & Text Markup Commit (Select / Highlight / Underline / Strikeout)
-        if (_activeTool is PdfEditorTool.Select or PdfEditorTool.Highlight or PdfEditorTool.Underline or PdfEditorTool.Strikeout)
-        {
-            if (distDip < 4)
-            {
-                _activeSelection = null;
-                RedrawAllSearchHighlights();
                 return;
             }
 
-            var sel = await _pdfium.SelectTextRangeAsync(_session.DocumentHandle, slot.PageIndex, snx, sny, enx, eny);
-            if (sel is null || sel.UserQuads.Count == 0)
+            // FreeText tool: click or drag opens inline input positioned cleanly at box
+            if (_activeTool == PdfEditorTool.FreeText)
             {
-                _activeSelection = null;
-                RedrawAllSearchHighlights();
+                double boxW = Math.Abs(enx - snx);
+                double boxH = Math.Abs(eny - sny);
+                OpenInlinePopup(
+                    slot,
+                    new Point(Math.Min(startDip.X, endDip.X), Math.Min(startDip.Y, endDip.Y)),
+                    Math.Min(snx, enx),
+                    Math.Min(sny, eny),
+                    boxW >= 0.08 ? boxW : 0.28,
+                    boxH >= 0.04 ? boxH : 0.08,
+                    isSticky: false,
+                    editingAnnot: null);
                 return;
             }
 
-            if (_activeTool == PdfEditorTool.Select)
+            // Ink Pen or Scanned-PDF Marker
+            if (_activeTool is PdfEditorTool.Pen or PdfEditorTool.MarkerInk || wasSmartMarker)
             {
-                _activeSelection = sel;
-                RedrawAllSearchHighlights();
-                ShowSelectionMiniBar(slot, sel);
+                ClearPreviewShapes(slot);
+                if (_activeStrokeNorm.Count >= 2)
+                {
+                    bool isMarker = _activeTool == PdfEditorTool.MarkerInk || wasSmartMarker;
+                    byte alpha = isMarker ? _activeColor.HighlightAlpha : _activeColor.InkAlpha;
+                    float widthPt = isMarker ? _highlighterWidthPt : _strokeWidthPt;
+                    string subj = isMarker ? "Marker" : "Pen";
+                    var smoothed = SmoothInkStroke(_activeStrokeNorm);
+                    var strokeCopy = new List<IReadOnlyList<(double, double)>> { smoothed };
+
+                    string? key = await _pdfium.AddInkAnnotationAsync(
+                        docHandle, slot.PageIndex, strokeCopy,
+                        _activeColor.R, _activeColor.G, _activeColor.B, alpha, widthPt, subj);
+
+                    if (key is not null && ReferenceEquals(_session, session) && session.DocumentHandle == docHandle)
+                    {
+                        session.UndoStack.Push(new PdfAnnotEditAction
+                        {
+                            Kind = PdfAnnotActionKind.CreateInk,
+                            PageIndex = slot.PageIndex,
+                            AnnotKey = key,
+                            SubjLabel = subj,
+                            R = _activeColor.R,
+                            G = _activeColor.G,
+                            B = _activeColor.B,
+                            A = alpha,
+                            StrokeOrFontSizePt = widthPt,
+                            InkStrokesNorm = strokeCopy
+                        });
+                        session.RedoStack.Clear();
+                        MarkSessionModified(slot.PageIndex, $"Added {subj}");
+                    }
+                }
+                return;
             }
-            else
+
+            // Geometric Shapes, Whiteout, and Scanned Marker Box
+            if (_activeTool is PdfEditorTool.MarkerBox or PdfEditorTool.Whiteout or PdfEditorTool.Rectangle or PdfEditorTool.Circle or PdfEditorTool.Line)
             {
+                ClearPreviewShapes(slot);
+                if (distDip < 6) return;
+
                 int subtype = _activeTool switch
                 {
-                    PdfEditorTool.Underline => PdfiumNative.FPDF_ANNOT_UNDERLINE,
-                    PdfEditorTool.Strikeout => PdfiumNative.FPDF_ANNOT_STRIKEOUT,
-                    _ => PdfiumNative.FPDF_ANNOT_HIGHLIGHT
+                    PdfEditorTool.Circle => PdfiumNative.FPDF_ANNOT_CIRCLE,
+                    PdfEditorTool.Line => PdfiumNative.FPDF_ANNOT_LINE,
+                    _ => PdfiumNative.FPDF_ANNOT_SQUARE
                 };
 
-                byte alpha = subtype == PdfiumNative.FPDF_ANNOT_HIGHLIGHT ? _activeColor.HighlightAlpha : (byte)245;
-                await CommitSelectionMarkupAsync(sel, subtype, _activeColor.R, _activeColor.G, _activeColor.B, alpha);
+                bool isWhiteout = _activeTool == PdfEditorTool.Whiteout;
+                bool isMarkerBox = _activeTool == PdfEditorTool.MarkerBox;
+
+                byte sr = isWhiteout ? (byte)255 : _activeColor.R;
+                byte sg = isWhiteout ? (byte)255 : _activeColor.G;
+                byte sb = isWhiteout ? (byte)255 : _activeColor.B;
+                byte sa = isMarkerBox ? _activeColor.HighlightAlpha : (byte)255;
+
+                bool hasFill = isWhiteout || isMarkerBox;
+                byte fr = sr, fg = sg, fb = sb, fa = isWhiteout ? (byte)255 : _activeColor.HighlightAlpha;
+                float borderW = isWhiteout || isMarkerBox ? 0f : _strokeWidthPt;
+                string subj = _activeTool switch
+                {
+                    PdfEditorTool.Whiteout => "Whiteout",
+                    PdfEditorTool.MarkerBox => "Marker Box",
+                    PdfEditorTool.Circle => "Circle",
+                    PdfEditorTool.Line => "Line",
+                    _ => "Rectangle"
+                };
+
+                string? key = await _pdfium.AddShapeAnnotationAsync(
+                    docHandle, slot.PageIndex, subtype,
+                    snx, sny, enx, eny, sr, sg, sb, sa, hasFill, fr, fg, fb, fa, borderW, subj);
+
+                if (key is not null && ReferenceEquals(_session, session) && session.DocumentHandle == docHandle)
+                {
+                    session.UndoStack.Push(new PdfAnnotEditAction
+                    {
+                        Kind = PdfAnnotActionKind.CreateShape,
+                        PageIndex = slot.PageIndex,
+                        AnnotKey = key,
+                        Subtype = subtype,
+                        SubjLabel = subj,
+                        R = sr,
+                        G = sg,
+                        B = sb,
+                        A = sa,
+                        HasFill = hasFill,
+                        FillR = fr,
+                        FillG = fg,
+                        FillB = fb,
+                        FillA = fa,
+                        StrokeOrFontSizePt = borderW,
+                        StartNormX = snx,
+                        StartNormY = sny,
+                        EndNormX = enx,
+                        EndNormY = eny
+                    });
+                    session.RedoStack.Clear();
+                    MarkSessionModified(slot.PageIndex, $"Added {subj}");
+                }
+                return;
             }
+
+            // Text Selection & Text Markup Commit (Select / Highlight / Underline / Strikeout)
+            if (_activeTool is PdfEditorTool.Select or PdfEditorTool.Highlight or PdfEditorTool.Underline or PdfEditorTool.Strikeout)
+            {
+                if (distDip < 4)
+                {
+                    _activeSelection = null;
+                    RedrawAllSearchHighlights();
+                    return;
+                }
+
+                var sel = await _pdfium.SelectTextRangeAsync(docHandle, slot.PageIndex, snx, sny, enx, eny);
+                if (!ReferenceEquals(_session, session) || session.DocumentHandle != docHandle || !_slots.Contains(slot))
+                {
+                    return;
+                }
+                if (sel is null || sel.UserQuads.Count == 0)
+                {
+                    _activeSelection = null;
+                    RedrawAllSearchHighlights();
+                    return;
+                }
+
+                if (_activeTool == PdfEditorTool.Select)
+                {
+                    _activeSelection = sel;
+                    RedrawAllSearchHighlights();
+                    ShowSelectionMiniBar(slot, sel);
+                }
+                else
+                {
+                    int subtype = _activeTool switch
+                    {
+                        PdfEditorTool.Underline => PdfiumNative.FPDF_ANNOT_UNDERLINE,
+                        PdfEditorTool.Strikeout => PdfiumNative.FPDF_ANNOT_STRIKEOUT,
+                        _ => PdfiumNative.FPDF_ANNOT_HIGHLIGHT
+                    };
+
+                    byte alpha = subtype == PdfiumNative.FPDF_ANNOT_HIGHLIGHT ? _activeColor.HighlightAlpha : (byte)245;
+                    await CommitSelectionMarkupAsync(sel, subtype, _activeColor.R, _activeColor.G, _activeColor.B, alpha);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusMessage?.Invoke(this, $"Annotation action failed: {ex.Message}");
         }
     }
 
@@ -1470,23 +1519,36 @@ public sealed partial class PdfViewportControl : UserControl
 
     private async void OnPageCanvasDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
-        if (_activeTool != PdfEditorTool.Select || sender is not Canvas canvas || canvas.Tag is not PageSlot slot)
+        try
         {
-            return;
-        }
+            if (_activeTool != PdfEditorTool.Select || sender is not Canvas canvas || canvas.Tag is not PageSlot slot || _session is null)
+            {
+                return;
+            }
 
-        Point pt = e.GetPosition(canvas);
-        var (nx, ny) = ToNorm(slot, pt);
-        if (!_pageAnnotations.ContainsKey(slot.PageIndex))
-        {
-            await RefreshPageAnnotationCacheAsync(slot.PageIndex);
-        }
+            var session = _session;
+            var docHandle = session.DocumentHandle;
+            Point pt = e.GetPosition(canvas);
+            var (nx, ny) = ToNorm(slot, pt);
+            if (!_pageAnnotations.ContainsKey(slot.PageIndex))
+            {
+                await RefreshPageAnnotationCacheAsync(slot.PageIndex);
+                if (!ReferenceEquals(_session, session) || session.DocumentHandle != docHandle || !_slots.Contains(slot))
+                {
+                    return;
+                }
+            }
 
-        var hit = HitTestAnnotation(slot.PageIndex, nx, ny);
-        if (hit is not null && (hit.Subtype == PdfiumNative.FPDF_ANNOT_TEXT || hit.Subtype == PdfiumNative.FPDF_ANNOT_FREETEXT))
+            var hit = HitTestAnnotation(slot.PageIndex, nx, ny);
+            if (hit is not null && (hit.Subtype == PdfiumNative.FPDF_ANNOT_TEXT || hit.Subtype == PdfiumNative.FPDF_ANNOT_FREETEXT))
+            {
+                OpenInlinePopup(slot, pt, nx, ny, 0.26, 0.10, hit.Subtype == PdfiumNative.FPDF_ANNOT_TEXT, hit);
+                e.Handled = true;
+            }
+        }
+        catch (Exception ex)
         {
-            OpenInlinePopup(slot, pt, nx, ny, 0.26, 0.10, hit.Subtype == PdfiumNative.FPDF_ANNOT_TEXT, hit);
-            e.Handled = true;
+            StatusMessage?.Invoke(this, $"Could not open annotation editor: {ex.Message}");
         }
     }
 
@@ -1700,21 +1762,37 @@ public sealed partial class PdfViewportControl : UserControl
     {
         if (_pdfium is null || _session is null || _session.DocumentHandle == IntPtr.Zero) return;
 
+        var session = _session;
+        var docHandle = session.DocumentHandle;
+
         _selectionPreviewCts?.Cancel();
-        _selectionPreviewCts?.Dispose();
         var cts = new CancellationTokenSource();
         _selectionPreviewCts = cts;
+        var token = cts.Token;
 
         try
         {
-            var sel = await _pdfium.SelectTextRangeAsync(_session.DocumentHandle, slot.PageIndex, snx, sny, enx, eny, cts.Token);
-            if (cts.IsCancellationRequested || sel is null) return;
+            var sel = await _pdfium.SelectTextRangeAsync(docHandle, slot.PageIndex, snx, sny, enx, eny, token);
+            if (token.IsCancellationRequested || !ReferenceEquals(_selectionPreviewCts, cts) ||
+                !ReferenceEquals(_session, session) || session.DocumentHandle != docHandle ||
+                !_slots.Contains(slot) || sel is null)
+            {
+                return;
+            }
             _activeSelection = sel;
             RedrawAllSearchHighlights();
         }
         catch (OperationCanceledException)
         {
             // Superseded
+        }
+        catch
+        {
+            // Ignore transient selection preview failure
+        }
+        finally
+        {
+            cts.Dispose();
         }
     }
 
@@ -1746,8 +1824,16 @@ public sealed partial class PdfViewportControl : UserControl
         double pageX = first.Left * slot.ScaledWidth;
         double pageY = Math.Max(0, first.Top * slot.ScaledHeight - 46);
 
-        var transform = slot.PageCanvas.TransformToVisual(ViewportRootGrid);
-        Point pos = transform.TransformPoint(new Point(pageX, pageY));
+        Point pos;
+        try
+        {
+            var transform = slot.PageCanvas.TransformToVisual(ViewportRootGrid);
+            pos = transform.TransformPoint(new Point(pageX, pageY));
+        }
+        catch
+        {
+            pos = new Point(12, 12);
+        }
 
         double maxX = Math.Max(12, ViewportRootGrid.ActualWidth - 290);
         double maxY = Math.Max(12, ViewportRootGrid.ActualHeight - 52);
@@ -1770,8 +1856,10 @@ public sealed partial class PdfViewportControl : UserControl
     {
         if (_pdfium is null || _session is null || _session.DocumentHandle == IntPtr.Zero) return;
 
+        var session = _session;
+        var docHandle = session.DocumentHandle;
         string? key = await _pdfium.AddTextMarkupAnnotationAsync(
-            _session.DocumentHandle,
+            docHandle,
             sel.PageIndex,
             subtype,
             sel.UserQuads,
@@ -1782,7 +1870,7 @@ public sealed partial class PdfViewportControl : UserControl
         SelectionMiniBar.Visibility = Visibility.Collapsed;
         RedrawAllSearchHighlights();
 
-        if (key is not null)
+        if (key is not null && ReferenceEquals(_session, session) && session.DocumentHandle == docHandle)
         {
             string label = subtype switch
             {
@@ -1790,7 +1878,7 @@ public sealed partial class PdfViewportControl : UserControl
                 PdfiumNative.FPDF_ANNOT_STRIKEOUT => "Strikeout",
                 _ => "Highlight"
             };
-            _session.UndoStack.Push(new PdfAnnotEditAction
+            session.UndoStack.Push(new PdfAnnotEditAction
             {
                 Kind = PdfAnnotActionKind.CreateMarkup,
                 PageIndex = sel.PageIndex,
@@ -1803,38 +1891,66 @@ public sealed partial class PdfViewportControl : UserControl
                 B = b,
                 A = a
             });
-            _session.RedoStack.Clear();
+            session.RedoStack.Clear();
             MarkSessionModified(sel.PageIndex, $"Added {label}");
         }
     }
 
     private async void OnMiniHighlightColorClick(object sender, RoutedEventArgs e)
     {
-        if (_activeSelection is null || sender is not Button btn) return;
-        int idx = int.TryParse(btn.Tag?.ToString(), out int parsed) ? parsed : 0;
-        var color = PdfAnnotationColor.DefaultPalette[Math.Clamp(idx, 0, PdfAnnotationColor.DefaultPalette.Count - 1)];
-        await CommitSelectionMarkupAsync(_activeSelection, PdfiumNative.FPDF_ANNOT_HIGHLIGHT, color.R, color.G, color.B, color.HighlightAlpha);
+        try
+        {
+            if (_activeSelection is null || sender is not Button btn) return;
+            int idx = int.TryParse(btn.Tag?.ToString(), out int parsed) ? parsed : 0;
+            var color = PdfAnnotationColor.DefaultPalette[Math.Clamp(idx, 0, PdfAnnotationColor.DefaultPalette.Count - 1)];
+            await CommitSelectionMarkupAsync(_activeSelection, PdfiumNative.FPDF_ANNOT_HIGHLIGHT, color.R, color.G, color.B, color.HighlightAlpha);
+        }
+        catch (Exception ex)
+        {
+            StatusMessage?.Invoke(this, $"Highlight failed: {ex.Message}");
+        }
     }
 
     private async void OnMiniUnderlineClick(object sender, RoutedEventArgs e)
     {
-        if (_activeSelection is null) return;
-        await CommitSelectionMarkupAsync(_activeSelection, PdfiumNative.FPDF_ANNOT_UNDERLINE, _activeColor.R, _activeColor.G, _activeColor.B, 245);
+        try
+        {
+            if (_activeSelection is null) return;
+            await CommitSelectionMarkupAsync(_activeSelection, PdfiumNative.FPDF_ANNOT_UNDERLINE, _activeColor.R, _activeColor.G, _activeColor.B, 245);
+        }
+        catch (Exception ex)
+        {
+            StatusMessage?.Invoke(this, $"Underline failed: {ex.Message}");
+        }
     }
 
     private async void OnMiniStrikeoutClick(object sender, RoutedEventArgs e)
     {
-        if (_activeSelection is null) return;
-        await CommitSelectionMarkupAsync(_activeSelection, PdfiumNative.FPDF_ANNOT_STRIKEOUT, 0xEF, 0x44, 0x44, 245);
+        try
+        {
+            if (_activeSelection is null) return;
+            await CommitSelectionMarkupAsync(_activeSelection, PdfiumNative.FPDF_ANNOT_STRIKEOUT, 0xEF, 0x44, 0x44, 245);
+        }
+        catch (Exception ex)
+        {
+            StatusMessage?.Invoke(this, $"Strikeout failed: {ex.Message}");
+        }
     }
 
     private void OnMiniCopyClick(object sender, RoutedEventArgs e)
     {
         if (_activeSelection is null) return;
-        var dp = new DataPackage();
-        dp.SetText(_activeSelection.SelectedText ?? string.Empty);
-        Clipboard.SetContent(dp);
-        StatusMessage?.Invoke(this, "Copied selected text to clipboard");
+        try
+        {
+            var dp = new DataPackage();
+            dp.SetText(_activeSelection.SelectedText ?? string.Empty);
+            Clipboard.SetContent(dp);
+            StatusMessage?.Invoke(this, "Copied selected text to clipboard");
+        }
+        catch (Exception ex)
+        {
+            StatusMessage?.Invoke(this, $"Clipboard copy failed: {ex.Message}");
+        }
         DismissSelectionAndPopups();
     }
 
@@ -1864,8 +1980,16 @@ public sealed partial class PdfViewportControl : UserControl
                 : "Add Text Box (FreeText)";
         InlinePopupInput.Text = editingAnnot?.Contents ?? string.Empty;
 
-        var transform = slot.PageCanvas.TransformToVisual(ViewportRootGrid);
-        Point pos = transform.TransformPoint(clickDip);
+        Point pos;
+        try
+        {
+            var transform = slot.PageCanvas.TransformToVisual(ViewportRootGrid);
+            pos = transform.TransformPoint(clickDip);
+        }
+        catch
+        {
+            pos = new Point(12, 12);
+        }
 
         double maxX = Math.Max(12, ViewportRootGrid.ActualWidth - 285);
         double maxY = Math.Max(12, ViewportRootGrid.ActualHeight - 165);
@@ -1880,22 +2004,33 @@ public sealed partial class PdfViewportControl : UserControl
 
     private void OnInlinePopupCancelClick(object sender, RoutedEventArgs e) => InlineTextPopup.Visibility = Visibility.Collapsed;
 
-    private async void OnInlinePopupApplyClick(object sender, RoutedEventArgs e) => await CommitInlinePopupAsync();
+    private async void OnInlinePopupApplyClick(object sender, RoutedEventArgs e)
+    {
+        try { await CommitInlinePopupAsync(); }
+        catch (Exception ex) { StatusMessage?.Invoke(this, $"Could not save note: {ex.Message}"); }
+    }
 
     private async void OnInlinePopupKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key == VirtualKey.Escape)
+        try
         {
-            InlineTextPopup.Visibility = Visibility.Collapsed;
-            e.Handled = true;
-            return;
-        }
+            if (e.Key == VirtualKey.Escape)
+            {
+                InlineTextPopup.Visibility = Visibility.Collapsed;
+                e.Handled = true;
+                return;
+            }
 
-        if (e.Key == VirtualKey.Enter &&
-            InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down))
+            if (e.Key == VirtualKey.Enter &&
+                InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down))
+            {
+                await CommitInlinePopupAsync();
+                e.Handled = true;
+            }
+        }
+        catch (Exception ex)
         {
-            await CommitInlinePopupAsync();
-            e.Handled = true;
+            StatusMessage?.Invoke(this, $"Could not save note: {ex.Message}");
         }
     }
 
@@ -1909,69 +2044,78 @@ public sealed partial class PdfViewportControl : UserControl
             return;
         }
 
+        var session = _session;
+        var docHandle = session.DocumentHandle;
+
         if (_inlineEditExisting && _inlineTargetAnnot is not null)
         {
+            var target = _inlineTargetAnnot;
             if (await _pdfium.UpdateAnnotationContentsAsync(
-                    _session.DocumentHandle, _inlineTargetAnnot.PageIndex, _inlineTargetAnnot.Key, _inlineTargetAnnot.AnnotIndex, text))
+                    docHandle, target.PageIndex, target.Key, target.AnnotIndex, text) &&
+                ReferenceEquals(_session, session) && session.DocumentHandle == docHandle)
             {
-                MarkSessionModified(_inlineTargetAnnot.PageIndex, $"Updated {_inlineTargetAnnot.SubtypeLabel}");
+                MarkSessionModified(target.PageIndex, $"Updated {target.SubtypeLabel}");
             }
             return;
         }
 
         if (_inlineIsStickyNote)
         {
+            int pageIdx = _inlinePageIndex;
+            double nx = _inlineNormX, ny = _inlineNormY;
             string? key = await _pdfium.AddStickyNoteAnnotationAsync(
-                _session.DocumentHandle, _inlinePageIndex, _inlineNormX, _inlineNormY,
+                docHandle, pageIdx, nx, ny,
                 text, _activeColor.R, _activeColor.G, _activeColor.B);
-            if (key is not null)
+            if (key is not null && ReferenceEquals(_session, session) && session.DocumentHandle == docHandle)
             {
-                _session.UndoStack.Push(new PdfAnnotEditAction
+                session.UndoStack.Push(new PdfAnnotEditAction
                 {
                     Kind = PdfAnnotActionKind.CreateStickyNote,
-                    PageIndex = _inlinePageIndex,
+                    PageIndex = pageIdx,
                     AnnotKey = key,
                     Contents = text,
                     R = _activeColor.R,
                     G = _activeColor.G,
                     B = _activeColor.B,
-                    StartNormX = _inlineNormX,
-                    StartNormY = _inlineNormY
+                    StartNormX = nx,
+                    StartNormY = ny
                 });
-                _session.RedoStack.Clear();
-                MarkSessionModified(_inlinePageIndex, "Added Sticky Note");
+                session.RedoStack.Clear();
+                MarkSessionModified(pageIdx, "Added Sticky Note");
             }
         }
         else
         {
+            int pageIdx = _inlinePageIndex;
+            double nx = _inlineNormX, ny = _inlineNormY, bw = _inlineBoxNormW, bh = _inlineBoxNormH;
             // Dark readable ink default if user currently has pale yellow selected for highlight
             byte r = _activeColor.Name == "Yellow" ? (byte)0x1E : _activeColor.R;
             byte g = _activeColor.Name == "Yellow" ? (byte)0x29 : _activeColor.G;
             byte b = _activeColor.Name == "Yellow" ? (byte)0x3B : _activeColor.B;
 
             string? key = await _pdfium.AddFreeTextAnnotationAsync(
-                _session.DocumentHandle, _inlinePageIndex, _inlineNormX, _inlineNormY,
-                _inlineBoxNormW, _inlineBoxNormH, text, _freeTextFontSizePt, r, g, b);
+                docHandle, pageIdx, nx, ny,
+                bw, bh, text, _freeTextFontSizePt, r, g, b);
 
-            if (key is not null)
+            if (key is not null && ReferenceEquals(_session, session) && session.DocumentHandle == docHandle)
             {
-                _session.UndoStack.Push(new PdfAnnotEditAction
+                session.UndoStack.Push(new PdfAnnotEditAction
                 {
                     Kind = PdfAnnotActionKind.CreateFreeText,
-                    PageIndex = _inlinePageIndex,
+                    PageIndex = pageIdx,
                     AnnotKey = key,
                     Contents = text,
                     StrokeOrFontSizePt = _freeTextFontSizePt,
                     R = r,
                     G = g,
                     B = b,
-                    StartNormX = _inlineNormX,
-                    StartNormY = _inlineNormY,
-                    EndNormX = _inlineNormX + _inlineBoxNormW,
-                    EndNormY = _inlineNormY + _inlineBoxNormH
+                    StartNormX = nx,
+                    StartNormY = ny,
+                    EndNormX = nx + bw,
+                    EndNormY = ny + bh
                 });
-                _session.RedoStack.Clear();
-                MarkSessionModified(_inlinePageIndex, "Added FreeText");
+                session.RedoStack.Clear();
+                MarkSessionModified(pageIdx, "Added FreeText");
             }
         }
     }

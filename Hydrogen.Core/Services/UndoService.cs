@@ -8,7 +8,8 @@ namespace Hydrogen.Core.Services;
 /// </summary>
 public sealed class UndoService
 {
-    private readonly Stack<UndoableOperation> _undoStack = new();
+    private const int MaxUndoDepth = 100;
+    private readonly LinkedList<UndoableOperation> _undoStack = new();
     private readonly object _lock = new();
     private readonly DatabaseService _database;
     private readonly FileSystemService _fileSystem;
@@ -34,23 +35,53 @@ public sealed class UndoService
     {
         lock (_lock)
         {
-            _undoStack.Push(operation);
+            _undoStack.AddLast(operation);
+            while (_undoStack.Count > MaxUndoDepth)
+            {
+                _undoStack.RemoveFirst();
+            }
         }
     }
 
     public (bool Success, string Message) UndoLast()
     {
-        UndoableOperation? op;
-        lock (_lock)
+        while (true)
         {
-            if (_undoStack.Count == 0)
+            UndoableOperation op;
+            lock (_lock)
             {
-                return (false, "Nothing to undo.");
+                if (_undoStack.Count == 0)
+                {
+                    return (false, "Nothing to undo.");
+                }
+                op = _undoStack.Last!.Value;
+                _undoStack.RemoveLast();
             }
-            op = _undoStack.Pop();
-        }
 
-        return ExecuteUndo(op);
+            if (op.AutoWatchHistoryId.HasValue)
+            {
+                var entry = _database.GetAutoWatchHistoryById(op.AutoWatchHistoryId.Value);
+                if (entry is null || entry.IsUndone)
+                {
+                    continue; // Already undone via history drawer — skip without touching newer file at that path
+                }
+            }
+
+            var result = ExecuteUndo(op);
+            if (!result.Success)
+            {
+                // Keep on stack so user can retry after unlocking file
+                lock (_lock)
+                {
+                    _undoStack.AddLast(op);
+                    while (_undoStack.Count > MaxUndoDepth)
+                    {
+                        _undoStack.RemoveFirst();
+                    }
+                }
+            }
+            return result;
+        }
     }
 
     public (bool Success, string Message) UndoAutoWatchEntry(long historyId)
@@ -78,38 +109,39 @@ public sealed class UndoService
     {
         try
         {
-            var prevDir = Path.GetDirectoryName(op.PreviousPath);
+            string currentFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(op.CurrentPath));
+            string prevFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(op.PreviousPath));
+            var prevDir = Path.GetDirectoryName(prevFull);
             if (string.IsNullOrWhiteSpace(prevDir))
             {
                 return (false, "Invalid original directory.");
             }
 
-            if (!File.Exists(op.CurrentPath) && !Directory.Exists(op.CurrentPath))
+            bool isDir = Directory.Exists(currentFull);
+            if (!isDir && !File.Exists(currentFull))
             {
-                return (false, $"Item no longer exists at {Path.GetFileName(op.CurrentPath)}.");
+                return (false, $"Item no longer exists at {Path.GetFileName(currentFull)}.");
             }
 
             Directory.CreateDirectory(prevDir);
 
-            string target = op.PreviousPath;
-            if (File.Exists(target) || Directory.Exists(target))
+            string target = _fileSystem.MoveItemSafe(currentFull, prevDir);
+            string desiredName = Path.GetFileName(prevFull);
+            string movedName = Path.GetFileName(target);
+            if (!string.IsNullOrEmpty(desiredName) && !string.Equals(desiredName, movedName, StringComparison.OrdinalIgnoreCase))
             {
-                target = FileSystemService.GetCollisionSafePath(
-                    prevDir,
-                    Path.GetFileName(op.PreviousPath),
-                    Directory.Exists(op.CurrentPath));
+                string desiredPath = Path.Combine(prevDir, desiredName);
+                if (!File.Exists(desiredPath) && !Directory.Exists(desiredPath))
+                {
+                    target = _fileSystem.RenameItem(target, desiredName);
+                }
             }
 
-            if (Directory.Exists(op.CurrentPath))
+            _database.UpdateTagAndNotePath(currentFull, target);
+            if (isDir)
             {
-                Directory.Move(op.CurrentPath, target);
+                _database.UpdatePinnedFolderPath(currentFull, target);
             }
-            else
-            {
-                File.Move(op.CurrentPath, target);
-            }
-
-            _database.UpdateTagAndNotePath(op.CurrentPath, target);
 
             if (op.AutoWatchHistoryId.HasValue)
             {

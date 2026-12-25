@@ -25,7 +25,8 @@ public sealed class PdfiumService : IDisposable
     private readonly object _thumbCacheLock = new();
     private readonly Dictionary<ThumbKey, LinkedListNode<ThumbCacheEntry>> _thumbMap = new();
     private readonly LinkedList<ThumbCacheEntry> _thumbLru = new();
-    private bool _disposed;
+    private int _disposed;
+    private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     public PdfiumService()
     {
@@ -43,7 +44,9 @@ public sealed class PdfiumService : IDisposable
                     version = 2,
                     m_pUserFontPaths = IntPtr.Zero,
                     m_pIsolate = IntPtr.Zero,
-                    m_v8EmbedderSlot = 0
+                    m_v8EmbedderSlot = 0,
+                    m_pPlatform = IntPtr.Zero,
+                    m_RendererType = 0
                 };
                 PdfiumNative.FPDF_InitLibraryWithConfig(ref config);
                 _libraryInitialized = true;
@@ -69,7 +72,7 @@ public sealed class PdfiumService : IDisposable
         string filePath,
         CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
 
         await _pdfGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -118,6 +121,45 @@ public sealed class PdfiumService : IDisposable
         }
     }
 
+    public async Task<List<(float WidthPt, float HeightPt)>> GetPageSizesAsync(
+        IntPtr docHandle,
+        int totalPages,
+        CancellationToken cancellationToken = default)
+    {
+        if (IsDisposed || docHandle == IntPtr.Zero || totalPages <= 0)
+        {
+            return new List<(float WidthPt, float HeightPt)>();
+        }
+
+        await _pdfGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(() =>
+            {
+                var list = new List<(float WidthPt, float HeightPt)>(Math.Min(totalPages, 20000));
+                for (int i = 0; i < totalPages; i++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (PdfiumNative.FPDF_GetPageSizeByIndexF(docHandle, i, out var sz) != 0 &&
+                        float.IsFinite(sz.width) && float.IsFinite(sz.height) &&
+                        sz.width > 0f && sz.height > 0f)
+                    {
+                        list.Add((Math.Clamp(sz.width, 72f, 14400f), Math.Clamp(sz.height, 72f, 14400f)));
+                    }
+                    else
+                    {
+                        list.Add((595f, 842f));
+                    }
+                }
+                return list;
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _pdfGate.Release();
+        }
+    }
+
     public async Task<(float WidthPt, float HeightPt)> GetPageSizeAsync(
         IntPtr docHandle,
         int pageIndex,
@@ -157,7 +199,7 @@ public sealed class PdfiumService : IDisposable
         PdfReadingMode readingMode,
         CancellationToken cancellationToken = default)
     {
-        if (_disposed || docHandle == IntPtr.Zero)
+        if (IsDisposed || docHandle == IntPtr.Zero)
         {
             return null;
         }
@@ -283,6 +325,9 @@ public sealed class PdfiumService : IDisposable
                             ref clip,
                             flags);
                     }
+
+                    PdfiumNative.FPDFBitmap_Destroy(pdfBitmap);
+                    pdfBitmap = IntPtr.Zero;
                 }
             }
 
@@ -372,7 +417,7 @@ public sealed class PdfiumService : IDisposable
         PdfReadingMode mode = PdfReadingMode.Normal,
         CancellationToken cancellationToken = default)
     {
-        if (_disposed || docHandle == IntPtr.Zero) return null;
+        if (IsDisposed || docHandle == IntPtr.Zero) return null;
 
         var key = new ThumbKey(filePath, pageIndex, mode);
         if (TryCopyCachedThumbnail(key, out var cachedCopy))
@@ -406,8 +451,9 @@ public sealed class PdfiumService : IDisposable
                     return null;
                 }
 
+                var copy = CloneBitmap(rendered);
                 StoreThumbnailInLru(key, rendered);
-                return CloneBitmap(rendered);
+                return copy;
             }, cancellationToken).ConfigureAwait(false);
         }
         finally
@@ -571,7 +617,7 @@ public sealed class PdfiumService : IDisposable
     private static string ReadBookmarkTitle(IntPtr bookmark)
     {
         uint len = PdfiumNative.FPDFBookmark_GetTitle(bookmark, null, 0);
-        if (len <= 2) return string.Empty;
+        if (len <= 2 || len > 65536) return string.Empty;
 
         byte[] buf = new byte[len];
         PdfiumNative.FPDFBookmark_GetTitle(bookmark, buf, len);
@@ -805,7 +851,7 @@ public sealed class PdfiumService : IDisposable
         double normY,
         CancellationToken cancellationToken = default)
     {
-        if (_disposed || docHandle == IntPtr.Zero) return false;
+        if (IsDisposed || docHandle == IntPtr.Zero) return false;
 
         await _pdfGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -848,7 +894,7 @@ public sealed class PdfiumService : IDisposable
         double endNormY,
         CancellationToken cancellationToken = default)
     {
-        if (_disposed || docHandle == IntPtr.Zero) return null;
+        if (IsDisposed || docHandle == IntPtr.Zero) return null;
 
         await _pdfGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -979,7 +1025,7 @@ public sealed class PdfiumService : IDisposable
         IntPtr docHandle,
         CancellationToken cancellationToken = default)
     {
-        if (_disposed || docHandle == IntPtr.Zero) return Array.Empty<PdfAnnotationItem>();
+        if (IsDisposed || docHandle == IntPtr.Zero) return Array.Empty<PdfAnnotationItem>();
 
         await _pdfGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -1007,7 +1053,7 @@ public sealed class PdfiumService : IDisposable
         int pageIndex,
         CancellationToken cancellationToken = default)
     {
-        if (_disposed || docHandle == IntPtr.Zero) return Array.Empty<PdfAnnotationItem>();
+        if (IsDisposed || docHandle == IntPtr.Zero) return Array.Empty<PdfAnnotationItem>();
 
         await _pdfGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -1147,7 +1193,7 @@ public sealed class PdfiumService : IDisposable
     private static string ReadAnnotString(IntPtr annot, string key)
     {
         uint len = PdfiumNative.FPDFAnnot_GetStringValue(annot, key, null, 0);
-        if (len <= 2) return string.Empty;
+        if (len <= 2 || len > 1024 * 1024) return string.Empty;
         byte[] buf = new byte[len];
         PdfiumNative.FPDFAnnot_GetStringValue(annot, key, buf, len);
         return Encoding.Unicode.GetString(buf).TrimEnd('\0');
@@ -1184,7 +1230,7 @@ public sealed class PdfiumService : IDisposable
         byte a,
         CancellationToken cancellationToken = default)
     {
-        if (_disposed || docHandle == IntPtr.Zero || quads.Count == 0) return null;
+        if (IsDisposed || docHandle == IntPtr.Zero || quads.Count == 0) return null;
 
         await _pdfGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -1267,7 +1313,7 @@ public sealed class PdfiumService : IDisposable
         string? subjLabel = null,
         CancellationToken cancellationToken = default)
     {
-        if (_disposed || docHandle == IntPtr.Zero || strokesNorm.Count == 0) return null;
+        if (IsDisposed || docHandle == IntPtr.Zero || strokesNorm.Count == 0) return null;
 
         await _pdfGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -1318,7 +1364,17 @@ public sealed class PdfiumService : IDisposable
                         }
                     }
 
-                    if (addedCount == 0) return null;
+                    if (addedCount == 0)
+                    {
+                        int lastIdx = PdfiumNative.FPDFPage_GetAnnotCount(page) - 1;
+                        PdfiumNative.FPDFPage_CloseAnnot(annot);
+                        annot = IntPtr.Zero;
+                        if (lastIdx >= 0)
+                        {
+                            PdfiumNative.FPDFPage_RemoveAnnot(page, lastIdx);
+                        }
+                        return null;
+                    }
 
                     float pad = Math.Max(2f, strokeWidthPt * 0.75f);
                     var rect = new PdfiumNative.FS_RECTF
@@ -1365,22 +1421,36 @@ public sealed class PdfiumService : IDisposable
         string? subjLabel = null,
         CancellationToken cancellationToken = default)
     {
-        if (_disposed || docHandle == IntPtr.Zero) return null;
+        if (IsDisposed || docHandle == IntPtr.Zero) return null;
 
-        // If LINE is unsupported by FPDFPage_CreateAnnot in this PDFium build, seamlessly use straight INK stroke.
-        if (subtype == PdfiumNative.FPDF_ANNOT_LINE && !PdfiumNative.FPDFAnnot_IsSupportedSubtype(PdfiumNative.FPDF_ANNOT_LINE))
+        if (subtype == PdfiumNative.FPDF_ANNOT_LINE)
         {
-            return await AddInkAnnotationAsync(
-                docHandle,
-                pageIndex,
-                new[] { new[] { (startNormX, startNormY), (endNormX, endNormY) } },
-                strokeR,
-                strokeG,
-                strokeB,
-                strokeA,
-                Math.Max(1.5f, borderWidthPt),
-                "Line",
-                cancellationToken).ConfigureAwait(false);
+            bool supported;
+            await _pdfGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                supported = PdfiumNative.FPDFAnnot_IsSupportedSubtype(PdfiumNative.FPDF_ANNOT_LINE);
+            }
+            finally
+            {
+                _pdfGate.Release();
+            }
+
+            // If LINE is unsupported by FPDFPage_CreateAnnot in this PDFium build, seamlessly use straight INK stroke.
+            if (!supported)
+            {
+                return await AddInkAnnotationAsync(
+                    docHandle,
+                    pageIndex,
+                    new[] { new[] { (startNormX, startNormY), (endNormX, endNormY) } },
+                    strokeR,
+                    strokeG,
+                    strokeB,
+                    strokeA,
+                    Math.Max(1.5f, borderWidthPt),
+                    "Line",
+                    cancellationToken).ConfigureAwait(false);
+            }
         }
 
         await _pdfGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -1451,7 +1521,7 @@ public sealed class PdfiumService : IDisposable
         byte b,
         CancellationToken cancellationToken = default)
     {
-        if (_disposed || docHandle == IntPtr.Zero || string.IsNullOrWhiteSpace(text)) return null;
+        if (IsDisposed || docHandle == IntPtr.Zero || string.IsNullOrWhiteSpace(text)) return null;
 
         await _pdfGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -1520,7 +1590,7 @@ public sealed class PdfiumService : IDisposable
         byte b,
         CancellationToken cancellationToken = default)
     {
-        if (_disposed || docHandle == IntPtr.Zero || string.IsNullOrWhiteSpace(noteText)) return null;
+        if (IsDisposed || docHandle == IntPtr.Zero || string.IsNullOrWhiteSpace(noteText)) return null;
 
         await _pdfGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -1575,7 +1645,7 @@ public sealed class PdfiumService : IDisposable
         double deltaNormY,
         CancellationToken cancellationToken = default)
     {
-        if (_disposed || docHandle == IntPtr.Zero) return false;
+        if (IsDisposed || docHandle == IntPtr.Zero) return false;
 
         await _pdfGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -1595,10 +1665,11 @@ public sealed class PdfiumService : IDisposable
 
                     if (!PdfiumNative.FPDFAnnot_GetRect(annot, out var oldRect)) return false;
 
-                    var (originX, originY) = DeviceNormalizedToPdfUser(page, 0.5, 0.5);
-                    var (shiftedX, shiftedY) = DeviceNormalizedToPdfUser(page, 0.5 + deltaNormX, 0.5 + deltaNormY);
-                    float dx = (float)(shiftedX - originX);
-                    float dy = (float)(shiftedY - originY);
+                    var (originX, originY) = DeviceNormalizedToPdfUser(page, 0.0, 0.0);
+                    var (ex, ey) = DeviceNormalizedToPdfUser(page, 1.0, 0.0);
+                    var (fx, fy) = DeviceNormalizedToPdfUser(page, 0.0, 1.0);
+                    float dx = (float)((ex - originX) * deltaNormX + (fx - originX) * deltaNormY);
+                    float dy = (float)((ey - originY) * deltaNormX + (fy - originY) * deltaNormY);
 
                     var moved = new PdfiumNative.FS_RECTF
                     {
@@ -1630,7 +1701,7 @@ public sealed class PdfiumService : IDisposable
         string newContents,
         CancellationToken cancellationToken = default)
     {
-        if (_disposed || docHandle == IntPtr.Zero) return false;
+        if (IsDisposed || docHandle == IntPtr.Zero) return false;
 
         await _pdfGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -1669,7 +1740,7 @@ public sealed class PdfiumService : IDisposable
         int fallbackAnnotIndex,
         CancellationToken cancellationToken = default)
     {
-        if (_disposed || docHandle == IntPtr.Zero) return false;
+        if (IsDisposed || docHandle == IntPtr.Zero) return false;
 
         await _pdfGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -1700,7 +1771,7 @@ public sealed class PdfiumService : IDisposable
         int pageIndex,
         CancellationToken cancellationToken = default)
     {
-        if (_disposed || docHandle == IntPtr.Zero) return 0;
+        if (IsDisposed || docHandle == IntPtr.Zero) return 0;
 
         await _pdfGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -1782,7 +1853,7 @@ public sealed class PdfiumService : IDisposable
         int deltaQuarters,
         CancellationToken cancellationToken = default)
     {
-        if (_disposed || docHandle == IntPtr.Zero) return (595f, 842f);
+        if (IsDisposed || docHandle == IntPtr.Zero) return (595f, 842f);
 
         await _pdfGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -1820,7 +1891,7 @@ public sealed class PdfiumService : IDisposable
         IReadOnlyList<int> pageIndices,
         CancellationToken cancellationToken = default)
     {
-        if (_disposed || docHandle == IntPtr.Zero || pageIndices.Count == 0) return 0;
+        if (IsDisposed || docHandle == IntPtr.Zero || pageIndices.Count == 0) return 0;
 
         await _pdfGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -1863,7 +1934,7 @@ public sealed class PdfiumService : IDisposable
         IReadOnlyList<int> newOrderZeroBased,
         CancellationToken cancellationToken = default)
     {
-        if (_disposed || srcDocHandle == IntPtr.Zero || newOrderZeroBased.Count == 0)
+        if (IsDisposed || srcDocHandle == IntPtr.Zero || newOrderZeroBased.Count == 0)
         {
             return (IntPtr.Zero, 0);
         }
@@ -1901,7 +1972,7 @@ public sealed class PdfiumService : IDisposable
         int insertAtPageIndex,
         CancellationToken cancellationToken = default)
     {
-        if (_disposed || destDocHandle == IntPtr.Zero || !File.Exists(externalPdfPath))
+        if (IsDisposed || destDocHandle == IntPtr.Zero || !File.Exists(externalPdfPath))
         {
             return 0;
         }
@@ -1945,7 +2016,7 @@ public sealed class PdfiumService : IDisposable
         string outputPdfPath,
         CancellationToken cancellationToken = default)
     {
-        if (_disposed || srcDocHandle == IntPtr.Zero)
+        if (IsDisposed || srcDocHandle == IntPtr.Zero)
         {
             throw new InvalidOperationException("No active PDF document.");
         }
@@ -2039,7 +2110,7 @@ public sealed class PdfiumService : IDisposable
         string destinationPath,
         CancellationToken cancellationToken = default)
     {
-        if (_disposed || docHandle == IntPtr.Zero)
+        if (IsDisposed || docHandle == IntPtr.Zero)
         {
             throw new InvalidOperationException("Document handle is closed.");
         }
@@ -2061,66 +2132,116 @@ public sealed class PdfiumService : IDisposable
 
     private static void SaveDocumentCore(IntPtr docHandle, string destinationPath)
     {
-        string? dir = Path.GetDirectoryName(destinationPath);
+        string fullDest = Path.GetFullPath(destinationPath);
+        string? dir = Path.GetDirectoryName(fullDest);
         if (!string.IsNullOrWhiteSpace(dir))
         {
             Directory.CreateDirectory(dir);
         }
 
-        using var fs = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536);
-        Exception? writeError = null;
+        string tempPath = Path.Combine(
+            string.IsNullOrWhiteSpace(dir) ? Path.GetTempPath() : dir,
+            $".{Path.GetFileName(fullDest)}.{Guid.NewGuid():N}.tmp");
 
-        PdfiumNative.FPDF_WriteBlockCallback writer = (_, pData, size) =>
+        try
         {
-            if (size == 0) return 1;
-            byte[] buf = ArrayPool<byte>.Shared.Rent((int)size);
+            using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536))
+            {
+                Exception? writeError = null;
+
+                PdfiumNative.FPDF_WriteBlockCallback writer = (_, pData, size) =>
+                {
+                    if (size == 0) return 1;
+                    if (size > int.MaxValue)
+                    {
+                        writeError = new IOException("PDF write block exceeds supported buffer size.");
+                        return 0;
+                    }
+
+                    int byteCount = (int)size;
+                    byte[] buf = ArrayPool<byte>.Shared.Rent(byteCount);
+                    try
+                    {
+                        Marshal.Copy(pData, buf, 0, byteCount);
+                        fs.Write(buf, 0, byteCount);
+                        return 1;
+                    }
+                    catch (Exception ex)
+                    {
+                        writeError = ex;
+                        return 0;
+                    }
+                    finally
+                    {
+                        ArrayPool<byte>.Shared.Return(buf);
+                    }
+                };
+
+                IntPtr fnPtr = Marshal.GetFunctionPointerForDelegate(writer);
+                var fileWrite = new PdfiumNative.FPDF_FILEWRITE
+                {
+                    version = 1,
+                    WriteBlock = fnPtr
+                };
+
+                bool ok = PdfiumNative.FPDF_SaveAsCopy(docHandle, ref fileWrite, PdfiumNative.FPDF_SAVE_NO_INCREMENTAL);
+                GC.KeepAlive(writer);
+
+                if (writeError is not null)
+                {
+                    throw new IOException($"Error writing PDF bytes: {writeError.Message}", writeError);
+                }
+
+                if (!ok)
+                {
+                    throw new IOException($"PDFium FPDF_SaveAsCopy failed (error {PdfiumNative.FPDF_GetLastError()}).");
+                }
+
+                fs.Flush(flushToDisk: true);
+            }
+
+            File.Move(tempPath, fullDest, overwrite: true);
+        }
+        catch
+        {
             try
             {
-                Marshal.Copy(pData, buf, 0, (int)size);
-                fs.Write(buf, 0, (int)size);
-                return 1;
+                if (File.Exists(tempPath)) File.Delete(tempPath);
             }
-            catch (Exception ex)
+            catch
             {
-                writeError = ex;
-                return 0;
+                // Best-effort temp cleanup
             }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(buf);
-            }
-        };
-
-        IntPtr fnPtr = Marshal.GetFunctionPointerForDelegate(writer);
-        var fileWrite = new PdfiumNative.FPDF_FILEWRITE
-        {
-            version = 1,
-            WriteBlock = fnPtr
-        };
-
-        bool ok = PdfiumNative.FPDF_SaveAsCopy(docHandle, ref fileWrite, PdfiumNative.FPDF_SAVE_NO_INCREMENTAL);
-        GC.KeepAlive(writer);
-
-        if (writeError is not null)
-        {
-            throw new IOException($"Error writing PDF bytes: {writeError.Message}", writeError);
+            throw;
         }
-
-        if (!ok)
-        {
-            throw new IOException($"PDFium FPDF_SaveAsCopy failed (error {PdfiumNative.FPDF_GetLastError()}).");
-        }
-
-        fs.Flush();
     }
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
-        ClearThumbnailCache();
-        ReleaseLibrary();
+        bool gateHeld = false;
+        try
+        {
+            gateHeld = _pdfGate.Wait(TimeSpan.FromSeconds(3));
+        }
+        catch
+        {
+            // Continue teardown
+        }
+
+        try
+        {
+            ClearThumbnailCache();
+            ReleaseLibrary();
+        }
+        finally
+        {
+            if (gateHeld)
+            {
+                _pdfGate.Release();
+            }
+        }
     }
 
     private readonly record struct ThumbKey(string FilePath, int PageIndex, PdfReadingMode Mode) : IEquatable<ThumbKey>

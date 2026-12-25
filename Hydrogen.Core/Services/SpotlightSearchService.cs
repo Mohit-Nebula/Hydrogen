@@ -83,12 +83,11 @@ public sealed class SpotlightSearchService
             AttributesToSkip = FileAttributes.System | FileAttributes.Hidden
         };
 
+        bool capReached = false;
         foreach (var (rootPath, vaultName) in roots)
         {
-            if (cancellationToken.IsCancellationRequested)
-            {
-                break;
-            }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (capReached) break;
 
             try
             {
@@ -114,21 +113,35 @@ public sealed class SpotlightSearchService
                     }
                     else if (entry is FileInfo fi)
                     {
+                        long len;
+                        try
+                        {
+                            len = fi.Length;
+                        }
+                        catch
+                        {
+                            continue;
+                        }
                         entries.Add(new SpotlightSearchResult
                         {
                             FileName = fi.Name,
                             FullPath = fi.FullName,
                             VaultName = vaultName,
                             Kind = string.IsNullOrEmpty(fi.Extension) ? "FILE" : fi.Extension.TrimStart('.').ToUpperInvariant(),
-                            SizeBytes = fi.Length
+                            SizeBytes = len
                         });
                     }
 
                     if (entries.Count >= 15000)
                     {
+                        capReached = true;
                         break;
                     }
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch
             {
@@ -136,6 +149,7 @@ public sealed class SpotlightSearchService
             }
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         _database.ReplaceSpotlightIndex(entries);
         return entries.Count;
     }
