@@ -1192,7 +1192,7 @@ public sealed class DatabaseService
             {
                 using var ins = connection.CreateCommand();
                 ins.Transaction = tx;
-                ins.CommandText = _fts5Available
+                ins.CommandText = _spotlightFts5
                     ? "INSERT INTO SpotlightIndex (FileName, FullPath, VaultName, Kind, SizeBytes) VALUES ($fn, $fp, $vn, $kind, $sz);"
                     : "INSERT OR REPLACE INTO SpotlightIndex (FileName, FullPath, VaultName, Kind, SizeBytes) VALUES ($fn, $fp, $vn, $kind, $sz);";
                 ins.Parameters.AddWithValue("$fn", entry.FileName);
