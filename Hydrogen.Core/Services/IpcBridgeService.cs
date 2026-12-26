@@ -14,11 +14,17 @@ public sealed class IpcBridgeService : IDisposable
 {
     public const string UraniumDocsPipeName = "HydrogenSuite_UraniumDocs_IPC_v1";
     public const string HydrogenPipeName = "HydrogenSuite_Hydrogen_IPC_v1";
+    public const string AutoWatcherPipeName = "HydrogenSuite_AutoWatcher_IPC_v1";
+    public const string AutoWatcherEngineMutexName = "HydrogenSuite_AutoWatcher_Engine_v1";
 
     public const string ActionOpenPdfs = "OpenPdfs";
     public const string ActionRevealFolder = "RevealFolder";
     public const string ActionThemeChanged = "ThemeChanged";
     public const string ActionFocusWindow = "FocusWindow";
+    public const string ActionOpenAutoWatcher = "OpenAutoWatcher";
+    public const string ActionScanNow = "ScanNow";
+    public const string ActionSetActive = "SetActive";
+    public const string ActionQuit = "Quit";
     public const int MaxPayloadBytes = 1024 * 1024; // 1 MB safety cap
 
     private static readonly JsonSerializerOptions JsonOpts = new()
@@ -246,6 +252,63 @@ public sealed class IpcBridgeService : IDisposable
         Process.Start(psi);
 
         return (true, "Launched Hydrogen to PDF folder");
+    }
+
+    public static bool IsAutoWatcherRunning()
+    {
+        try
+        {
+            if (Mutex.TryOpenExisting(AutoWatcherEngineMutexName, out var existing))
+            {
+                existing.Dispose();
+                return true;
+            }
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool IsAutoWatcherInstalled()
+        => ResolveCompanionExecutable("AutoWatcher", "AutoWatcher.exe") is not null;
+
+    public static async Task<(bool Success, string StatusMessage)> OpenAutoWatcherAsync(string? section = null)
+    {
+        bool sent = await TrySendAsync(AutoWatcherPipeName, new IpcBridgeMessage
+        {
+            Action = ActionOpenAutoWatcher,
+            SearchQuery = section
+        }).ConfigureAwait(false);
+
+        if (sent)
+        {
+            return (true, "Focused running AutoWatcher");
+        }
+
+        string? exe = ResolveCompanionExecutable("AutoWatcher", "AutoWatcher.exe");
+        if (exe is null)
+        {
+            return (false, "AutoWatcher.exe not found. Build AutoWatcher or run Setup-Desktop.ps1.");
+        }
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = exe,
+            WorkingDirectory = Path.GetDirectoryName(exe) ?? Environment.CurrentDirectory,
+            UseShellExecute = false
+        };
+        if (!string.IsNullOrWhiteSpace(section))
+        {
+            psi.ArgumentList.Add($"--section={section}");
+        }
+        Process.Start(psi);
+        return (true, "Launched AutoWatcher");
     }
 
     public static string? ResolveCompanionExecutable(string projectFolderName, string exeName)

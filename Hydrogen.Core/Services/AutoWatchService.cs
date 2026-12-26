@@ -23,12 +23,15 @@ public sealed class AutoWatchService : IDisposable
     private readonly List<AutoWatchEngineWatcherInfo> _watcherInfos = new();
     private readonly ConcurrentDictionary<string, byte> _inFlightPaths = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, DateTime> _retryCooldowns = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentQueue<string> _engineLogs = new();
+    private const int MaxEngineLogEntries = 150;
 
     private volatile bool _isEnabled;
     private volatile bool _disposed;
     private volatile string? _lastError;
     private volatile string? _lastOrganizedSummary;
     private int _scanInProgress;
+    private int _reloadScheduled;
 
     public AutoWatchService(
         DatabaseService database,
@@ -44,6 +47,20 @@ public sealed class AutoWatchService : IDisposable
     public event EventHandler<bool>? EnabledStateChanged;
 
     public bool IsEnabled => _isEnabled;
+
+    public IReadOnlyList<string> GetEngineLogs() => _engineLogs.ToArray();
+
+    public void ClearEngineLogs()
+    {
+        while (_engineLogs.TryDequeue(out _)) { }
+    }
+
+    private void AppendEngineLog(string message)
+    {
+        string line = $"[{DateTime.Now:HH:mm:ss}] {message}";
+        _engineLogs.Enqueue(line);
+        while (_engineLogs.Count > MaxEngineLogEntries && _engineLogs.TryDequeue(out _)) { }
+    }
 
     public AutoWatchEngineStatus GetEngineStatus()
     {
@@ -72,10 +89,12 @@ public sealed class AutoWatchService : IDisposable
 
         if (enabled)
         {
+            AppendEngineLog("AutoWatcher engine enabled.");
             ReloadWatchers();
         }
         else
         {
+            AppendEngineLog("AutoWatcher engine paused.");
             StopAllWatchers();
         }
 
@@ -154,6 +173,7 @@ public sealed class AutoWatchService : IDisposable
                 catch (Exception ex)
                 {
                     _lastError = $"{source.FolderPath}: {ex.Message}";
+                    AppendEngineLog($"Watcher error for {source.FolderPath}: {ex.Message}");
                     _watcherInfos.Add(new AutoWatchEngineWatcherInfo(
                         source.Id,
                         source.FolderPath,
@@ -162,7 +182,135 @@ public sealed class AutoWatchService : IDisposable
                         StatusMessage: $"Error: {ex.Message}"));
                 }
             }
+            AppendEngineLog($"Watchers reloaded: {_watchers.Count} active listener(s).");
         }
+    }
+
+    public static string NormalizeKeywordPatternInput(string rawInput)
+    {
+        if (string.IsNullOrWhiteSpace(rawInput))
+        {
+            return string.Empty;
+        }
+
+        var pipeParts = rawInput.Split('|', StringSplitOptions.RemoveEmptyEntries);
+        var normalized = new List<string>(pipeParts.Length);
+        foreach (var part in pipeParts)
+        {
+            var trimmed = part.Trim();
+            if (string.IsNullOrEmpty(trimmed)) continue;
+
+            // Preserve commas inside natural English phrases like "work, power and energy"
+            if (trimmed.Contains(',') && !trimmed.Contains(" and ", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (var cPart in trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var ct = cPart.Trim();
+                    if (!string.IsNullOrEmpty(ct)) normalized.Add(ct);
+                }
+            }
+            else
+            {
+                normalized.Add(trimmed);
+            }
+        }
+
+        return string.Join(" | ", normalized);
+    }
+
+    public AutoWatchMatchTraceResult MatchRuleWithTrace(
+        string fileName,
+        string? contentSnippet = null,
+        string? sourceFullPath = null,
+        bool specificRulesOnly = false)
+    {
+        var rules = _database.GetAutoWatchRules();
+        string fullOrName = !string.IsNullOrWhiteSpace(sourceFullPath) ? sourceFullPath : fileName;
+        var trace = new List<AutoWatchRuleTraceEntry>(rules.Count);
+
+        if (!string.IsNullOrWhiteSpace(sourceFullPath) && IsInsideAnyRuleDestination(sourceFullPath, rules))
+        {
+            return new AutoWatchMatchTraceResult(null, "None", BlockedByLoopGuard: true,
+                "Skipped: file is already inside an enabled rule destination folder (loop guard).", trace);
+        }
+
+        AutoWatchRule? fileMatched = null;
+        string? matchedVia = null;
+
+        foreach (var rule in rules)
+        {
+            if (!rule.IsEnabled)
+            {
+                trace.Add(new AutoWatchRuleTraceEntry(rule.Id, rule.RuleName, rule.KeywordPattern, rule.DestinationPath, false, "Rule paused"));
+                continue;
+            }
+            if (string.IsNullOrWhiteSpace(rule.DestinationPath))
+            {
+                trace.Add(new AutoWatchRuleTraceEntry(rule.Id, rule.RuleName, rule.KeywordPattern, rule.DestinationPath, false, "Empty destination"));
+                continue;
+            }
+            if (specificRulesOnly && IsGenericFallbackPattern(rule.KeywordPattern))
+            {
+                trace.Add(new AutoWatchRuleTraceEntry(rule.Id, rule.RuleName, rule.KeywordPattern, rule.DestinationPath, false, "Generic fallback skipped"));
+                continue;
+            }
+            if (!string.IsNullOrWhiteSpace(sourceFullPath) && !IsRuleApplicableToPath(rule.WatchPath, fullOrName))
+            {
+                trace.Add(new AutoWatchRuleTraceEntry(rule.Id, rule.RuleName, rule.KeywordPattern, rule.DestinationPath, false, $"Scope mismatch ({rule.WatchPath})"));
+                continue;
+            }
+
+            if (MatchesKeywordPattern(fileName, rule.KeywordPattern))
+            {
+                if (fileMatched is null)
+                {
+                    fileMatched = rule;
+                    matchedVia = "Filename";
+                    trace.Add(new AutoWatchRuleTraceEntry(rule.Id, rule.RuleName, rule.KeywordPattern, rule.DestinationPath, true, "Matched filename (winner)"));
+                }
+                else
+                {
+                    trace.Add(new AutoWatchRuleTraceEntry(rule.Id, rule.RuleName, rule.KeywordPattern, rule.DestinationPath, true, "Also matched filename (lower priority)"));
+                }
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(contentSnippet) &&
+                !IsGenericFallbackPattern(rule.KeywordPattern) &&
+                MatchesKeywordPattern(contentSnippet, rule.KeywordPattern))
+            {
+                trace.Add(new AutoWatchRuleTraceEntry(rule.Id, rule.RuleName, rule.KeywordPattern, rule.DestinationPath, true, "Matched content snippet"));
+                continue;
+            }
+
+            trace.Add(new AutoWatchRuleTraceEntry(rule.Id, rule.RuleName, rule.KeywordPattern, rule.DestinationPath, false, "No keyword match"));
+        }
+
+        bool matchedViaFallbackOnly = fileMatched is not null &&
+            (IsGenericFallbackPattern(fileMatched.KeywordPattern) ||
+             fileMatched.RuleName.EndsWith(" - General", StringComparison.OrdinalIgnoreCase));
+
+        if ((fileMatched is null || matchedViaFallbackOnly) && !string.IsNullOrWhiteSpace(contentSnippet))
+        {
+            var contentMatch = MatchRules(contentSnippet, rules, fullOrName, ignoreGenericFallbacks: true);
+            if (contentMatch is not null &&
+                (!contentMatch.RuleName.EndsWith(" - General", StringComparison.OrdinalIgnoreCase) ||
+                 fileMatched is null ||
+                 IsGenericFallbackPattern(fileMatched.KeywordPattern)))
+            {
+                return new AutoWatchMatchTraceResult(contentMatch, "Content", false,
+                    $"Content snippet promoted '{contentMatch.RuleName}' ahead of fallback/no filename match.", trace);
+            }
+        }
+
+        if (fileMatched is not null)
+        {
+            return new AutoWatchMatchTraceResult(fileMatched, matchedVia ?? "Filename", false,
+                $"Matched rule '{fileMatched.RuleName}' via {matchedVia}.", trace);
+        }
+
+        return new AutoWatchMatchTraceResult(null, "None", false,
+            "No enabled rule matched this filename or content snippet.", trace);
     }
 
     public static bool MatchesKeywordPattern(string fileName, string pattern)
@@ -294,14 +442,22 @@ public sealed class AutoWatchService : IDisposable
     {
         var ex = e.GetException();
         _lastError = ex?.Message ?? "Watcher error";
-        if (!_disposed && _isEnabled)
+        AppendEngineLog($"Watcher stream error: {_lastError}");
+        if (!_disposed && _isEnabled && Interlocked.CompareExchange(ref _reloadScheduled, 1, 0) == 0)
         {
             _ = Task.Run(async () =>
             {
-                await Task.Delay(500).ConfigureAwait(false);
-                if (!_disposed && _isEnabled)
+                try
                 {
-                    ReloadWatchers();
+                    await Task.Delay(600).ConfigureAwait(false);
+                    if (!_disposed && _isEnabled)
+                    {
+                        ReloadWatchers();
+                    }
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _reloadScheduled, 0);
                 }
             });
         }
@@ -448,6 +604,7 @@ public sealed class AutoWatchService : IDisposable
 
             var entry = _database.AddAutoWatchHistory(fullPath, finalPath, ruleLabel);
             _lastOrganizedSummary = $"{fileName} → {matched.DestinationPath}";
+            AppendEngineLog($"Moved '{fileName}' → '{matched.DestinationPath}' ({ruleLabel})");
             _undoService.Record(new UndoableOperation(
                 Description: $"Auto-organized {fileName}",
                 CurrentPath: finalPath,
@@ -459,6 +616,7 @@ public sealed class AutoWatchService : IDisposable
         catch (Exception ex)
         {
             _lastError = $"Move failed ({fileName}): {ex.Message}";
+            AppendEngineLog($"Move failed ({fileName}): {ex.Message}");
         }
     }
 
@@ -641,6 +799,8 @@ public sealed class AutoWatchService : IDisposable
 
         return false;
     }
+
+    public string ExtractPreviewTextForTest(string fullPath) => ExtractSearchableTextSnippet(fullPath);
 
     private string ExtractSearchableTextSnippet(string fullPath)
     {
@@ -881,6 +1041,7 @@ public sealed class AutoWatchService : IDisposable
 
                     var entry = _database.AddAutoWatchHistory(filePath, finalPath, ruleLabel);
                     _lastOrganizedSummary = $"{fileName} → {matched.DestinationPath}";
+                    AppendEngineLog($"Scan moved '{fileName}' → '{matched.DestinationPath}' ({ruleLabel})");
                     _undoService.Record(new UndoableOperation(
                         Description: $"Auto-organized {fileName}",
                         CurrentPath: finalPath,
@@ -895,6 +1056,7 @@ public sealed class AutoWatchService : IDisposable
                 {
                     var err = $"Move failed ({fileName}): {ex.Message}";
                     _lastError = err;
+                    AppendEngineLog(err);
                     errors.Add(err);
                 }
                 }
@@ -1003,3 +1165,18 @@ public sealed record AutoWatchScanResult(
     int SkippedLockedCount,
     IReadOnlyList<AutoWatchHistoryEntry> MovedEntries,
     IReadOnlyList<string> Errors);
+
+public sealed record AutoWatchRuleTraceEntry(
+    long RuleId,
+    string RuleName,
+    string KeywordPattern,
+    string DestinationPath,
+    bool Matched,
+    string Reason);
+
+public sealed record AutoWatchMatchTraceResult(
+    AutoWatchRule? WinningRule,
+    string MatchedVia,
+    bool BlockedByLoopGuard,
+    string Summary,
+    IReadOnlyList<AutoWatchRuleTraceEntry> Trace);

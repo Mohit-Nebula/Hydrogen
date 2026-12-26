@@ -18,6 +18,7 @@ public partial class App : Application
     private bool _servicesInitialized;
     private volatile bool _isShuttingDown;
     private bool _autoWatchUserChangedDuringBoot;
+    private bool _autoWatchDelegatedToStandalone;
 
     public DatabaseService Database { get; private set; } = null!;
     public FileSystemService FileSystem { get; private set; } = null!;
@@ -148,6 +149,30 @@ public partial class App : Application
             return;
         }
 
+        if (isBackgroundMode && (IpcBridgeService.IsAutoWatcherInstalled() || IpcBridgeService.IsAutoWatcherRunning()))
+        {
+            if (!IpcBridgeService.IsAutoWatcherRunning())
+            {
+                string? awExe = IpcBridgeService.ResolveCompanionExecutable("AutoWatcher", "AutoWatcher.exe");
+                if (awExe is not null)
+                {
+                    try
+                    {
+                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                        {
+                            FileName = awExe,
+                            Arguments = "--background",
+                            WorkingDirectory = Path.GetDirectoryName(awExe) ?? Environment.CurrentDirectory,
+                            UseShellExecute = false
+                        });
+                    }
+                    catch { }
+                }
+            }
+            Environment.Exit(0);
+            return;
+        }
+
         _singleInstanceMutex = new Mutex(initiallyOwned: true, "HydrogenSuite_Hydrogen_SingleInstance_v1", out bool isFirstInstance);
         if (!isFirstInstance)
         {
@@ -182,15 +207,18 @@ public partial class App : Application
         _keepAliveWindow = new Window();
         _keepAliveWindow.AppWindow.Hide();
 
+        _autoWatchDelegatedToStandalone = IpcBridgeService.IsAutoWatcherInstalled() || IpcBridgeService.IsAutoWatcherRunning();
+
         _ipcServer = new IpcBridgeService();
         _ipcServer.MessageReceived += OnIpcMessageReceived;
         var ipc = _ipcServer;
         var autoWatch = AutoWatch;
         bool autoWatchEnabled = Settings.AutoWatchEnabled;
+        bool delegated = _autoWatchDelegatedToStandalone;
         _ = Task.Run(() =>
         {
             if (_isShuttingDown) return;
-            if (!_autoWatchUserChangedDuringBoot)
+            if (!delegated && !_autoWatchUserChangedDuringBoot)
             {
                 autoWatch.SetEnabled(autoWatchEnabled);
             }
@@ -279,9 +307,9 @@ public partial class App : Application
             _mainWindow = null;
         }
 
-        // If Auto-Watcher is paused or we're shutting down explicitly, exit cleanly.
+        // If Auto-Watcher is delegated to standalone AutoWatcher app or paused, exit cleanly.
         // Otherwise keep the lightweight headless watcher process alive (WebView2 RAM is freed!).
-        if (_isShuttingDown || !AutoWatch.IsEnabled)
+        if (_isShuttingDown || _autoWatchDelegatedToStandalone || !AutoWatch.IsEnabled)
         {
             ShutdownApp();
         }

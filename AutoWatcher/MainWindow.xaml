@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="AutoWatcher.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="AutoWatcher">
+
+    <Grid x:Name="RootGrid" Background="#071019">
+        <WebView2
+            x:Name="AppWebView"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Stretch"
+            DefaultBackgroundColor="#FF071019" />
+    </Grid>
+</Window>

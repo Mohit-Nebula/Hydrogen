@@ -1,0 +1,1804 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="hydrogen-emerald" data-glass="on">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' https://autowatcher.local data: blob:; img-src 'self' https://autowatcher.local data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' https://autowatcher.local; object-src 'none'; base-uri 'self';" />
+  <title>AutoWatcher — Smart File Organizer</title>
+  <link rel="stylesheet" href="vendor/tailwind.css" />
+  <script src="vendor/lucide.min.js"></script>
+  <style>
+    :root {
+      --font-sans: 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, sans-serif;
+      --font-mono: 'Cascadia Code', 'JetBrains Mono', Consolas, ui-monospace, monospace;
+      --glass-blur: 18px;
+      --radius-lg: 18px;
+      --radius-md: 12px;
+      --radius-sm: 8px;
+
+      /* Default: hydrogen-emerald */
+      --bg-base: #06131a;
+      --bg-grad: linear-gradient(135deg, #040d13 0%, #081e24 52%, #061820 100%);
+      --orb-1: rgba(16, 185, 129, 0.28);
+      --orb-2: rgba(6, 182, 212, 0.22);
+      --orb-3: rgba(52, 211, 153, 0.14);
+      --panel-bg: rgba(9, 27, 34, 0.72);
+      --card-bg: rgba(12, 35, 43, 0.66);
+      --input-bg: rgba(5, 17, 22, 0.78);
+      --solid-panel: #091b22;
+      --solid-card: #0c232b;
+      --border: rgba(110, 231, 183, 0.14);
+      --border-strong: rgba(110, 231, 183, 0.30);
+      --text: #f0fdfa;
+      --text-sub: #b5dbd2;
+      --text-dim: #6ca398;
+      --accent: #10b981;
+      --accent-2: #06b6d4;
+      --accent-soft: rgba(16, 185, 129, 0.18);
+      --accent-text: #6ee7b7;
+      --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, 0.16);
+      --danger: #f43f5e;
+      --danger-soft: rgba(244, 63, 94, 0.16);
+      --hover: rgba(255, 255, 255, 0.06);
+      --shadow: 0 14px 36px -12px rgba(0, 0, 0, 0.55);
+    }
+
+    [data-theme="cosmic-dark"] {
+      --bg-base: #070b14;
+      --bg-grad: linear-gradient(135deg, #060913 0%, #0d1526 55%, #081224 100%);
+      --orb-1: rgba(59, 130, 246, 0.28);
+      --orb-2: rgba(14, 165, 233, 0.20);
+      --orb-3: rgba(99, 102, 241, 0.18);
+      --panel-bg: rgba(16, 23, 38, 0.72);
+      --card-bg: rgba(23, 33, 52, 0.66);
+      --input-bg: rgba(9, 14, 26, 0.80);
+      --solid-panel: #101726;
+      --solid-card: #172134;
+      --border: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(96, 165, 250, 0.36);
+      --text: #f8fafc;
+      --text-sub: #cbd5e1;
+      --text-dim: #7f92ab;
+      --accent: #3b82f6;
+      --accent-2: #06b6d4;
+      --accent-soft: rgba(59, 130, 246, 0.20);
+      --accent-text: #93c5fd;
+      --hover: rgba(255, 255, 255, 0.065);
+    }
+
+    [data-theme="crisp-light"] {
+      --bg-base: #e7f0f5;
+      --bg-grad: linear-gradient(135deg, #e2eef4 0%, #f4f8fb 50%, #e4f3ef 100%);
+      --orb-1: rgba(16, 185, 129, 0.22);
+      --orb-2: rgba(14, 165, 233, 0.18);
+      --orb-3: rgba(59, 130, 246, 0.14);
+      --panel-bg: rgba(255, 255, 255, 0.78);
+      --card-bg: rgba(255, 255, 255, 0.76);
+      --input-bg: rgba(248, 250, 252, 0.92);
+      --solid-panel: #ffffff;
+      --solid-card: #f8fafc;
+      --border: rgba(15, 23, 42, 0.11);
+      --border-strong: rgba(16, 185, 129, 0.40);
+      --text: #0f172a;
+      --text-sub: #334155;
+      --text-dim: #64748b;
+      --accent: #059669;
+      --accent-2: #0284c7;
+      --accent-soft: rgba(16, 185, 129, 0.14);
+      --accent-text: #047857;
+      --hover: rgba(15, 23, 42, 0.055);
+      --shadow: 0 10px 28px -10px rgba(15, 23, 42, 0.14);
+    }
+
+    [data-theme="eye-comfort"] {
+      --bg-base: #efe4ce;
+      --bg-grad: linear-gradient(135deg, #f3e9d4 0%, #f7f0e2 50%, #ebdec4 100%);
+      --orb-1: rgba(217, 119, 6, 0.16);
+      --orb-2: rgba(16, 185, 129, 0.12);
+      --orb-3: rgba(234, 88, 12, 0.10);
+      --panel-bg: rgba(253, 248, 238, 0.80);
+      --card-bg: rgba(255, 252, 244, 0.78);
+      --input-bg: rgba(255, 253, 247, 0.92);
+      --solid-panel: #fdf8ee;
+      --solid-card: #fffcf4;
+      --border: rgba(120, 53, 15, 0.14);
+      --border-strong: rgba(194, 65, 12, 0.35);
+      --text: #292118;
+      --text-sub: #524436;
+      --text-dim: #82715f;
+      --accent: #c2410c;
+      --accent-2: #059669;
+      --accent-soft: rgba(217, 119, 6, 0.15);
+      --accent-text: #9a3412;
+      --hover: rgba(120, 53, 15, 0.06);
+      --shadow: 0 10px 28px -10px rgba(92, 64, 40, 0.16);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: var(--font-sans);
+      color: var(--text);
+      background: var(--bg-base);
+      user-select: none;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    input, textarea, select, pre, .selectable { user-select: text; }
+
+    #ambient {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      background: var(--bg-grad);
+      overflow: hidden;
+      pointer-events: none;
+    }
+    .orb {
+      position: absolute;
+      border-radius: 9999px;
+      filter: blur(80px);
+      opacity: 0.9;
+    }
+    .orb-1 { width: 42vw; height: 42vw; top: -18%; left: -12%; background: var(--orb-1); }
+    .orb-2 { width: 38vw; height: 38vw; bottom: -18%; right: -10%; background: var(--orb-2); }
+    .orb-3 { width: 26vw; height: 26vw; top: 34%; left: 46%; background: var(--orb-3); }
+
+    [data-glass="off"] .orb { display: none; }
+    [data-glass="off"] .panel { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--solid-panel); }
+    [data-glass="off"] .card { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--solid-card); }
+
+    .app-shell {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      padding: 10px;
+      gap: 10px;
+    }
+
+    .panel {
+      background: var(--panel-bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      backdrop-filter: blur(var(--glass-blur)) saturate(150%);
+      -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(150%);
+      box-shadow: var(--shadow);
+    }
+
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+
+    /* Titlebar */
+    .titlebar {
+      height: 46px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 10px 0 14px;
+      flex-shrink: 0;
+    }
+    .title-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      flex: 1;
+      cursor: default;
+    }
+    .app-badge-icon {
+      width: 28px;
+      height: 28px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, #10b981, #06b6d4);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      flex-shrink: 0;
+      box-shadow: 0 4px 12px rgba(16, 185, 129, 0.35);
+    }
+    .title-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .win-btn {
+      width: 34px;
+      height: 30px;
+      border: none;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--text-sub);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .win-btn:hover { background: var(--hover); color: var(--text); }
+    .win-btn.close:hover { background: #e11d48; color: #fff; }
+
+    /* Body Layout */
+    .body-grid {
+      display: flex;
+      gap: 10px;
+      flex: 1;
+      min-height: 0;
+    }
+    .sidebar {
+      width: 218px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 12px;
+      gap: 12px;
+    }
+    .nav-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .nav-item {
+      width: 100%;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-sub);
+      border-radius: 11px;
+      padding: 9px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.14s, color 0.14s, border-color 0.14s;
+    }
+    .nav-item:hover { background: var(--hover); color: var(--text); }
+    .nav-item.active {
+      background: var(--accent-soft);
+      border-color: var(--border-strong);
+      color: var(--accent-text);
+    }
+    .nav-left { display: flex; align-items: center; gap: 9px; min-width: 0; }
+    .nav-count {
+      font-size: 11px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: var(--hover);
+      color: var(--text-dim);
+      font-variant-numeric: tabular-nums;
+    }
+    .nav-item.active .nav-count { color: var(--accent-text); background: rgba(16, 185, 129, 0.16); }
+
+    .main-pane {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .main-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* Custom Scrollbars */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.25); border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.42); }
+
+    /* Controls */
+    .btn {
+      border: 1px solid var(--border);
+      background: var(--hover);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 7px 13px;
+      font-size: 12.5px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: filter 0.14s, background 0.14s, border-color 0.14s;
+    }
+    .btn:hover:not(:disabled) { border-color: var(--border-strong); background: rgba(255, 255, 255, 0.10); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      color: #fff;
+      border-color: transparent;
+      box-shadow: 0 4px 14px -4px rgba(16, 185, 129, 0.48);
+    }
+    .btn-primary:hover:not(:disabled) { filter: brightness(1.08); background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
+    .btn-danger { color: var(--danger); background: var(--danger-soft); border-color: rgba(244, 63, 94, 0.26); }
+    .btn-sm { padding: 5px 10px; font-size: 11.5px; border-radius: 8px; }
+    .btn-icon { padding: 6px; border-radius: 8px; }
+
+    .input, .select, .textarea {
+      width: 100%;
+      background: var(--input-bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 11px;
+      font-size: 12.5px;
+      font-family: var(--font-sans);
+      outline: none;
+    }
+    .input:focus, .select:focus, .textarea:focus { border-color: var(--accent); }
+    .select option { background: var(--solid-card); color: var(--text); }
+    .textarea { resize: vertical; min-height: 76px; font-family: var(--font-mono); font-size: 12px; }
+
+    /* Pills & Badges */
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .pill-on { background: rgba(16, 185, 129, 0.18); color: #34d399; }
+    [data-theme="crisp-light"] .pill-on, [data-theme="eye-comfort"] .pill-on { color: #047857; }
+    .pill-off { background: var(--hover); color: var(--text-dim); }
+    .pill-warn { background: var(--warn-soft); color: var(--warn); }
+    .pill-danger { background: var(--danger-soft); color: var(--danger); }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 7px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--input-bg);
+      border: 1px solid var(--border);
+      color: var(--text-sub);
+    }
+
+    /* Toggle Switch */
+    .switch {
+      position: relative;
+      width: 40px;
+      height: 22px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(148, 163, 184, 0.28);
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 0.16s, border-color 0.16s;
+    }
+    .switch::after {
+      content: '';
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      background: #fff;
+      transition: transform 0.16s;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+    }
+    .switch.on {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+    .switch.on::after { transform: translateX(18px); }
+
+    /* Grids */
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .two-col { display: grid; grid-template-columns: 1.45fr 1fr; gap: 14px; align-items: start; }
+    .equal-two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    @media (max-width: 980px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .two-col { grid-template-columns: 1fr; }
+    }
+
+    .row-card {
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .log-box {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 1.55;
+      background: var(--input-bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      max-height: 220px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: var(--text-sub);
+    }
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .section-title { font-size: 18px; font-weight: 800; letter-spacing: -0.02em; margin: 0; }
+    .section-sub { font-size: 12.5px; color: var(--text-dim); margin: 2px 0 0; }
+
+    /* Toast */
+    #toast-host {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 60;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-width: 380px;
+      pointer-events: none;
+    }
+    .toast {
+      pointer-events: auto;
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: var(--solid-card);
+      border: 1px solid var(--border-strong);
+      color: var(--text);
+      font-size: 12.5px;
+      font-weight: 600;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .toast.err { border-color: rgba(244, 63, 94, 0.55); }
+    .toast.ok { border-color: rgba(16, 185, 129, 0.55); }
+
+    .mono { font-family: var(--font-mono); }
+    .muted { color: var(--text-dim); }
+    .sub { color: var(--text-sub); }
+    .trunc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .banner-warn {
+      padding: 11px 14px;
+      border-radius: 12px;
+      background: var(--warn-soft);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      color: var(--warn);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="ambient">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+  </div>
+
+  <div class="app-shell">
+    <!-- Titlebar -->
+    <header class="panel titlebar">
+      <div id="title-drag-area" class="title-left">
+        <span class="app-badge-icon"><i data-lucide="radar" class="w-4 h-4"></i></span>
+        <span style="font-size:13.5px;font-weight:800;letter-spacing:-0.01em;">AutoWatcher</span>
+        <span id="top-status-pill" class="pill pill-off">Loading...</span>
+        <span id="top-ram-pill" class="pill pill-off mono" title="Process Private Working Set + WebView2">— MB</span>
+      </div>
+      <div class="title-right">
+        <button id="quick-theme-btn" class="win-btn" title="Cycle theme" onclick="cycleTheme()"><i data-lucide="palette" class="w-4 h-4"></i></button>
+        <button class="win-btn" title="Minimize" onclick="hostCall('window.minimize')"><i data-lucide="minus" class="w-4 h-4"></i></button>
+        <button id="max-btn" class="win-btn" title="Maximize" onclick="hostCall('window.toggleMaximize')"><i data-lucide="square" class="w-3.5 h-3.5"></i></button>
+        <button class="win-btn close" title="Close (hides to tray when enabled)" onclick="hostCall('window.close')"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+    </header>
+
+    <div class="body-grid">
+      <!-- Sidebar -->
+      <aside class="panel sidebar">
+        <div style="display:flex;flex-direction:column;gap:14px;">
+          <nav class="nav-list" aria-label="AutoWatcher sections">
+            <button id="nav-overview" class="nav-item active" onclick="setSection('overview')">
+              <span class="nav-left"><i data-lucide="layout-dashboard" class="w-4 h-4"></i><span>Overview</span></span>
+            </button>
+            <button id="nav-sources" class="nav-item" onclick="setSection('sources')">
+              <span class="nav-left"><i data-lucide="folder-search" class="w-4 h-4"></i><span>Watched Sources</span></span>
+              <span id="cnt-sources" class="nav-count">0</span>
+            </button>
+            <button id="nav-rules" class="nav-item" onclick="setSection('rules')">
+              <span class="nav-left"><i data-lucide="sliders-horizontal" class="w-4 h-4"></i><span>Sorting Rules</span></span>
+              <span id="cnt-rules" class="nav-count">0</span>
+            </button>
+            <button id="nav-tester" class="nav-item" onclick="setSection('tester')">
+              <span class="nav-left"><i data-lucide="flask-conical" class="w-4 h-4"></i><span>Rule Tester</span></span>
+            </button>
+            <button id="nav-history" class="nav-item" onclick="setSection('history')">
+              <span class="nav-left"><i data-lucide="history" class="w-4 h-4"></i><span>History Log</span></span>
+              <span id="cnt-history" class="nav-count">0</span>
+            </button>
+            <button id="nav-settings" class="nav-item" onclick="setSection('settings')">
+              <span class="nav-left"><i data-lucide="settings" class="w-4 h-4"></i><span>Engine &amp; Settings</span></span>
+            </button>
+          </nav>
+        </div>
+
+        <div class="card" style="padding:11px;display:flex;flex-direction:column;gap:8px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <span style="font-size:11.5px;font-weight:700;" class="sub">Companion Suite</span>
+            <span id="sidebar-version" class="mono muted" style="font-size:10.5px;">v1.0.0</span>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <button id="btn-open-hydrogen" class="btn btn-sm" style="justify-content:flex-start;" onclick="openHydrogen()">
+              <i data-lucide="folder-open" class="w-3.5 h-3.5"></i><span>Open Hydrogen</span>
+            </button>
+            <button id="btn-open-uranium" class="btn btn-sm" style="justify-content:flex-start;" onclick="openUranium()">
+              <i data-lucide="book-open" class="w-3.5 h-3.5"></i><span>Open Uranium Docs</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Main View -->
+      <main class="panel main-pane">
+        <div id="engine-warning-banner" class="banner-warn hidden" style="margin:12px 18px 0;">
+          <span id="engine-warning-text">Engine locked by another process.</span>
+          <button class="btn btn-sm" onclick="retryEngineOwnership()">Retry Lock</button>
+        </div>
+        <div id="view-host" class="main-scroll"></div>
+      </main>
+    </div>
+  </div>
+
+  <div id="toast-host"></div>
+
+  <script>
+    'use strict';
+
+    const IS_NATIVE = !!(window.chrome && window.chrome.webview);
+    const _pendingRpc = new Map();
+    let _rpcSeq = 0;
+
+    function hostCall(method, params = {}) {
+      if (!IS_NATIVE) return Promise.resolve(null);
+      return new Promise((resolve, reject) => {
+        const id = 'rpc-' + (++_rpcSeq);
+        const timer = setTimeout(() => {
+          if (_pendingRpc.has(id)) {
+            _pendingRpc.delete(id);
+            reject(new Error(`Timeout calling ${method}`));
+          }
+        }, 30000);
+        _pendingRpc.set(id, { resolve, reject, timer });
+        window.chrome.webview.postMessage({ id, method, params });
+      });
+    }
+
+    if (IS_NATIVE) {
+      window.chrome.webview.addEventListener('message', (ev) => {
+        const msg = ev.data;
+        if (!msg) return;
+        if (msg.id && _pendingRpc.has(msg.id)) {
+          const entry = _pendingRpc.get(msg.id);
+          _pendingRpc.delete(msg.id);
+          clearTimeout(entry.timer);
+          if (msg.ok) entry.resolve(msg.result);
+          else entry.reject(new Error(msg.error || 'RPC error'));
+          return;
+        }
+        if (msg.event) handleHostEvent(msg.event, msg.data);
+      });
+    }
+
+    const THEMES = ['hydrogen-emerald', 'cosmic-dark', 'crisp-light', 'eye-comfort'];
+    const THEME_LABELS = {
+      'hydrogen-emerald': 'Emerald Radar',
+      'cosmic-dark': 'Cosmic Dark',
+      'crisp-light': 'Crisp Light',
+      'eye-comfort': 'Eye Comfort'
+    };
+
+    const state = {
+      section: 'overview',
+      version: '1.0.0',
+      dbPath: '',
+      machineName: '',
+      engineOwned: true,
+      engineWarning: null,
+      trayActive: false,
+      hasHydrogen: false,
+      hasUranium: false,
+      settings: { theme: 'hydrogen-emerald', glass: true, minimizeToTray: true, notifications: true, startWithWindows: false },
+      quickPaths: [],
+      drives: [],
+      watcher: {
+        active: false,
+        sources: [],
+        rules: [],
+        destinations: [],
+        recentHistory: [],
+        historyStats: { total: 0, activeMoved: 0, undone: 0 },
+        engine: { isEnabled: false, activeWatcherCount: 0, inFlightCount: 0, lastOrganizedSummary: null, lastError: null, watchers: [], logs: [] }
+      },
+      ram: { privateMb: 0, webViewMb: 0, totalAppMb: 0, systemLoadPct: 0 },
+      scanning: false,
+      ruleQuery: '',
+      editingRuleId: null,
+      ruleDraft: { ruleName: '', keyword: '', watchPath: '*', destPath: '', destName: '' },
+      testDraft: { fileName: '', sourcePath: '', contentSnippet: '', singlePattern: '', specificOnly: false },
+      testTrace: null,
+      singleTestResult: null,
+      history: {
+        items: [],
+        total: 0,
+        limit: 50,
+        search: '',
+        status: 'all',
+        selectedIds: new Set(),
+        loaded: false
+      }
+    };
+
+    function escapeHtml(val) {
+      return String(val ?? '').replace(/[&<>"']/g, ch => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[ch]));
+    }
+
+    function normalizePathKey(p) {
+      return String(p || '').trim().replace(/[\\/]+$/, '').toLowerCase();
+    }
+
+    function formatTime(iso) {
+      if (!iso) return 'Recently';
+      const d = new Date(iso);
+      return Number.isNaN(d.getTime()) ? String(iso) : d.toLocaleString();
+    }
+
+    function dirname(p) {
+      const s = String(p || '');
+      const i = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/'));
+      if (i < 0) return s;
+      const d = s.slice(0, i);
+      return /^[A-Za-z]:$/.test(d) ? d + '\\' : d;
+    }
+
+    function toast(text, kind = 'info', actionLabel = null, onAction = null) {
+      const host = document.getElementById('toast-host');
+      if (!host) return;
+      const el = document.createElement('div');
+      el.className = 'toast ' + (kind === 'error' ? 'err' : kind === 'success' ? 'ok' : '');
+      const span = document.createElement('span');
+      span.style.flex = '1';
+      span.textContent = text;
+      el.appendChild(span);
+      if (actionLabel && typeof onAction === 'function') {
+        const b = document.createElement('button');
+        b.className = 'btn btn-sm btn-primary';
+        b.textContent = actionLabel;
+        b.onclick = () => { el.remove(); onAction(); };
+        el.appendChild(b);
+      }
+      host.appendChild(el);
+      setTimeout(() => el.remove(), actionLabel ? 6500 : 3800);
+    }
+
+    function applyTheme() {
+      document.documentElement.setAttribute('data-theme', state.settings.theme || 'hydrogen-emerald');
+      document.documentElement.setAttribute('data-glass', state.settings.glass !== false ? 'on' : 'off');
+    }
+
+    function handleHostEvent(eventName, data) {
+      if (eventName === 'ramUpdate' && data) {
+        state.ram = data;
+        syncChrome();
+        const kpiRam = document.getElementById('kpi-ram-val');
+        if (kpiRam) kpiRam.textContent = `${data.totalAppMb ?? data.privateMb} MB`;
+      } else if (eventName === 'engineStateChanged' && data) {
+        state.watcher.active = !!data.active;
+        syncChrome();
+        if (state.section === 'overview' || state.section === 'sources' || state.section === 'settings') render();
+      } else if (eventName === 'watcherOrganized' && data) {
+        state.watcher.recentHistory.unshift(data);
+        if (state.watcher.recentHistory.length > 25) state.watcher.recentHistory.pop();
+        if (state.watcher.historyStats) {
+          state.watcher.historyStats.total++;
+          state.watcher.historyStats.activeMoved++;
+        }
+        toast(`Moved ${data.fileName} → ${data.targetFolder}`, 'success', 'Undo', () => undoHistory(data.id));
+        if (state.section === 'history' && state.history.loaded) {
+          loadHistory(false);
+        } else if (state.section === 'overview') {
+          render();
+        }
+        syncChrome();
+      } else if (eventName === 'navigateSection' && data?.section) {
+        setSection(data.section);
+      } else if (eventName === 'windowState' && data) {
+        const mb = document.getElementById('max-btn');
+        if (mb) mb.title = data.isMaximized ? 'Restore' : 'Maximize';
+      }
+    }
+
+    function syncChrome() {
+      const pill = document.getElementById('top-status-pill');
+      const activeSources = (state.watcher.sources || []).filter(s => s.isEnabled).length;
+      if (pill) {
+        if (!state.engineOwned) {
+          pill.className = 'pill pill-warn';
+          pill.textContent = 'Engine Locked';
+        } else if (state.watcher.active) {
+          pill.className = 'pill pill-on';
+          pill.textContent = `Watching · ${activeSources} source${activeSources === 1 ? '' : 's'}`;
+        } else {
+          pill.className = 'pill pill-off';
+          pill.textContent = 'Paused';
+        }
+      }
+
+      const ramPill = document.getElementById('top-ram-pill');
+      if (ramPill) {
+        const mb = state.ram?.totalAppMb || state.ram?.privateMb || 0;
+        ramPill.textContent = mb > 0 ? `${mb.toFixed(1)} MB` : '— MB';
+      }
+
+      const warnBanner = document.getElementById('engine-warning-banner');
+      const warnText = document.getElementById('engine-warning-text');
+      if (warnBanner) warnBanner.classList.toggle('hidden', state.engineOwned || !state.engineWarning);
+      if (warnText && state.engineWarning) warnText.textContent = state.engineWarning;
+
+      const cs = document.getElementById('cnt-sources');
+      if (cs) cs.textContent = String((state.watcher.sources || []).length);
+      const cr = document.getElementById('cnt-rules');
+      if (cr) cr.textContent = String((state.watcher.rules || []).length);
+      const ch = document.getElementById('cnt-history');
+      if (ch) ch.textContent = String(state.watcher.historyStats?.activeMoved ?? 0);
+
+      const sv = document.getElementById('sidebar-version');
+      if (sv) sv.textContent = 'v' + state.version;
+
+      const bh = document.getElementById('btn-open-hydrogen');
+      if (bh) bh.disabled = !state.hasHydrogen;
+      const bu = document.getElementById('btn-open-uranium');
+      if (bu) bu.disabled = !state.hasUranium;
+
+      ['overview', 'sources', 'rules', 'tester', 'history', 'settings'].forEach(s => {
+        document.getElementById('nav-' + s)?.classList.toggle('active', state.section === s);
+      });
+    }
+
+    function applyWatcher(w) {
+      if (!w) return;
+      state.watcher = w;
+      if (typeof w.engineOwned === 'boolean') state.engineOwned = w.engineOwned;
+      if (w.engineWarning !== undefined) state.engineWarning = w.engineWarning;
+      if (!state.ruleDraft.destPath && w.destinations?.length) {
+        state.ruleDraft.destPath = w.destinations[0].path;
+        state.ruleDraft.destName = w.destinations[0].name;
+      }
+      syncChrome();
+    }
+
+    async function setSection(sec) {
+      state.section = sec;
+      syncChrome();
+      if (sec === 'history' && !state.history.loaded) {
+        await loadHistory(true);
+        return;
+      }
+      if (sec === 'settings') {
+        try {
+          const logRes = await hostCall('watcher.getLogs');
+          if (logRes?.logs) state.watcher.engine.logs = logRes.logs;
+        } catch {}
+      }
+      render();
+    }
+
+    function switchHtml(on, onclickCode, label = 'Toggle') {
+      return `<button type="button" role="switch" aria-checked="${!!on}" aria-label="${escapeHtml(label)}" class="switch ${on ? 'on' : ''}" onclick="${onclickCode}"></button>`;
+    }
+
+    function renderHistoryRow(item, withCheckbox = false) {
+      const fromDir = dirname(item.originalPath);
+      const toDir = dirname(item.destinationPath);
+      const targetPath = item.isUndone ? item.originalPath : item.destinationPath;
+      const checked = state.history.selectedIds.has(item.id);
+      const statusBadge = item.isUndone
+        ? `<span class="pill pill-off">Undone</span>`
+        : item.isMissing
+          ? `<span class="pill pill-warn" title="File was moved/deleted externally">Missing</span>`
+          : `<span class="pill pill-on">Moved</span>`;
+
+      return `
+        <div class="card row-card">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
+            ${withCheckbox && !item.isUndone && !item.isMissing
+              ? `<input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleHistorySelect(${item.id}, this.checked)" />`
+              : (withCheckbox ? `<span style="width:13px;display:inline-block;"></span>` : '')}
+            <div style="min-width:0;flex:1;">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span style="font-size:13px;font-weight:700;" class="trunc">${escapeHtml(item.fileName)}</span>
+                ${statusBadge}
+                ${item.ruleName ? `<span class="chip">${escapeHtml(item.ruleName)}</span>` : ''}
+              </div>
+              <div style="font-size:11.5px;margin-top:3px;" class="muted trunc" title="${escapeHtml(item.originalPath)} → ${escapeHtml(item.destinationPath)}">
+                ${item.isUndone
+                  ? `Restored to <span class="sub">${escapeHtml(fromDir)}</span>`
+                  : `${escapeHtml(fromDir)} → <span class="sub">${escapeHtml(toDir)}</span>`}
+                · ${escapeHtml(formatTime(item.movedUtc))}
+              </div>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+            <button class="btn btn-sm" data-path="${escapeHtml(targetPath)}" data-missing="${item.isMissing ? '1' : '0'}" onclick="openHistoryFile(this.dataset.path, this.dataset.missing === '1')" title="Open file (PDFs open in Uranium Docs)">
+              <i data-lucide="external-link" class="w-3.5 h-3.5"></i><span>Open</span>
+            </button>
+            <button class="btn btn-sm" data-path="${escapeHtml(targetPath)}" onclick="locateHistoryFile(this.dataset.path)" title="Reveal folder in Hydrogen / Explorer">
+              <i data-lucide="folder" class="w-3.5 h-3.5"></i><span>Locate</span>
+            </button>
+            ${!item.isUndone
+              ? `<button class="btn btn-sm btn-primary" onclick="undoHistory(${item.id})" ${item.isMissing ? 'disabled title="File no longer at destination"' : ''}>Undo</button>`
+              : ''}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderOverview() {
+      const w = state.watcher;
+      const activeSrc = (w.sources || []).filter(s => s.isEnabled).length;
+      const enabledRules = (w.rules || []).filter(r => r.isEnabled !== false).length;
+      const movedCount = w.historyStats?.activeMoved ?? 0;
+      const totalRam = state.ram?.totalAppMb || state.ram?.privateMb || 0;
+      const engine = w.engine || {};
+
+      return `
+        <div class="card" style="padding:18px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:14px;min-width:0;">
+            <span class="app-badge-icon" style="width:46px;height:46px;border-radius:14px;">
+              <i data-lucide="radar" class="w-6 h-6"></i>
+            </span>
+            <div>
+              <h1 class="section-title">${w.active ? 'AutoWatcher is actively protecting your folders' : 'AutoWatcher is paused'}</h1>
+              <p class="section-sub">
+                ${w.active
+                  ? `Listening on ${engine.activeWatcherCount ?? activeSrc} active watcher(s) with zero polling overhead.`
+                  : 'Flip the switch to resume real-time automatic sorting.'}
+              </p>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <button class="btn btn-primary" onclick="scanNow()" ${state.scanning ? 'disabled' : ''}>
+              <i data-lucide="scan-search" class="w-4 h-4"></i><span>${state.scanning ? 'Scanning...' : 'Scan Now'}</span>
+            </button>
+            <button class="btn" onclick="simulateMove()"><i data-lucide="play" class="w-3.5 h-3.5"></i><span>Test Move</span></button>
+            <button class="btn" onclick="setSection('tester')"><i data-lucide="flask-conical" class="w-3.5 h-3.5"></i><span>Rule Tester</span></button>
+            ${switchHtml(w.active, 'toggleMasterActive()', 'Toggle AutoWatcher engine')}
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="card" style="padding:14px;cursor:pointer;" onclick="setSection('sources')">
+            <div class="muted" style="font-size:11.5px;font-weight:700;">Active Sources</div>
+            <div style="font-size:24px;font-weight:800;margin-top:4px;" class="mono">${activeSrc}<span class="muted" style="font-size:13px;"> / ${(w.sources || []).length}</span></div>
+          </div>
+          <div class="card" style="padding:14px;cursor:pointer;" onclick="setSection('rules')">
+            <div class="muted" style="font-size:11.5px;font-weight:700;">Enabled Rules</div>
+            <div style="font-size:24px;font-weight:800;margin-top:4px;" class="mono">${enabledRules}<span class="muted" style="font-size:13px;"> / ${(w.rules || []).length}</span></div>
+          </div>
+          <div class="card" style="padding:14px;cursor:pointer;" onclick="setSection('history')">
+            <div class="muted" style="font-size:11.5px;font-weight:700;">Files Auto-Moved</div>
+            <div style="font-size:24px;font-weight:800;margin-top:4px;color:var(--accent-text);" class="mono">${movedCount}</div>
+          </div>
+          <div class="card" style="padding:14px;cursor:pointer;" onclick="setSection('settings')">
+            <div class="muted" style="font-size:11.5px;font-weight:700;">App Memory</div>
+            <div id="kpi-ram-val" style="font-size:24px;font-weight:800;margin-top:4px;" class="mono">${totalRam ? totalRam.toFixed(1) + ' MB' : '—'}</div>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <div class="section-head">
+              <h2 style="font-size:14px;font-weight:800;margin:0;">Recent Auto-Moved Files</h2>
+              <button class="btn btn-sm" onclick="setSection('history')">View all ${w.historyStats?.total ?? 0}</button>
+            </div>
+            ${(w.recentHistory || []).length
+              ? w.recentHistory.slice(0, 6).map(h => renderHistoryRow(h, false)).join('')
+              : `<div class="card muted" style="padding:20px;text-align:center;">No files moved yet. Click <strong>Test Move</strong> or drop a file into any watched folder.</div>`}
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <div class="section-head">
+              <h2 style="font-size:14px;font-weight:800;margin:0;">Live Watchers</h2>
+              <button class="btn btn-sm" onclick="refreshState()"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>Refresh</button>
+            </div>
+            <div class="card" style="padding:12px;display:flex;flex-direction:column;gap:8px;">
+              ${(engine.watchers || []).length ? engine.watchers.map(wt => `
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;padding:4px 0;border-bottom:1px solid var(--border);">
+                  <span style="display:flex;align-items:center;gap:7px;min-width:0;">
+                    <span style="width:8px;height:8px;border-radius:999px;background:${wt.isWatching ? '#10b981' : '#64748b'};flex-shrink:0;"></span>
+                    <span class="trunc mono" style="font-size:11.5px;" title="${escapeHtml(wt.folderPath)}">${escapeHtml(wt.folderPath)}</span>
+                  </span>
+                  <span class="muted" style="font-size:11px;flex-shrink:0;">${escapeHtml(wt.statusMessage)}</span>
+                </div>
+              `).join('') : `<span class="muted" style="font-size:12px;">No sources configured.</span>`}
+              ${engine.lastOrganizedSummary ? `<div style="font-size:11.5px;color:var(--accent-text);padding-top:4px;">Last: ${escapeHtml(engine.lastOrganizedSummary)}</div>` : ''}
+              ${engine.lastError ? `<div style="font-size:11.5px;color:var(--danger);padding-top:2px;">Error: ${escapeHtml(engine.lastError)}</div>` : ''}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderSources() {
+      const sources = state.watcher.sources || [];
+      const existingKeys = new Set(sources.map(s => normalizePathKey(s.folderPath)));
+      const quickCandidates = [
+        ...state.drives.map(d => ({ label: d.name || d.path, path: d.path, icon: 'hard-drive' })),
+        ...state.quickPaths
+      ].filter(c => c.path && !existingKeys.has(normalizePathKey(c.path)));
+
+      return `
+        <div class="section-head">
+          <div>
+            <h1 class="section-title">Watched Drives &amp; Folders</h1>
+            <p class="section-sub">AutoWatcher monitors all enabled sources simultaneously. Windows, Program Files, AppData, and rule destinations are safely ignored.</p>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn" onclick="scanNow()"><i data-lucide="scan-search" class="w-4 h-4"></i>Scan All</button>
+            <button class="btn btn-primary" onclick="addSourceFolder()"><i data-lucide="folder-plus" class="w-4 h-4"></i>Add Folder / Drive</button>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          ${sources.length ? sources.map(s => {
+            const isActive = state.watcher.active && s.isEnabled && s.exists !== false;
+            const badge = !state.watcher.active
+              ? '<span class="pill pill-off">Engine Paused</span>'
+              : !s.isEnabled
+                ? '<span class="pill pill-off">Paused</span>'
+                : s.exists === false
+                  ? '<span class="pill pill-danger">Folder Missing</span>'
+                  : `<span class="pill pill-on">${s.includeSubdirectories ? 'Watching + Subfolders' : 'Watching Root'}</span>`;
+            return `
+              <div class="card row-card">
+                <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
+                  <i data-lucide="${/^[A-Za-z]:\\?$/.test(s.folderPath) ? 'hard-drive' : 'folder-open'}" class="w-5 h-5" style="color:${isActive ? 'var(--accent)' : 'var(--text-dim)'};flex-shrink:0;"></i>
+                  <div style="min-width:0;">
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                      <span class="mono trunc" style="font-size:13px;font-weight:700;">${escapeHtml(s.folderPath)}</span>
+                      ${badge}
+                    </div>
+                  </div>
+                </div>
+                <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+                  <button class="btn btn-sm" onclick="scanNow(${s.id})"><i data-lucide="scan-search" class="w-3.5 h-3.5"></i>Scan</button>
+                  <button class="btn btn-sm" style="${s.includeSubdirectories ? 'border-color:var(--border-strong);color:var(--accent-text);background:var(--accent-soft);' : ''}" onclick="toggleSourceSubdirs(${s.id}, ${!s.includeSubdirectories})">
+                    Subfolders: ${s.includeSubdirectories ? 'ON' : 'OFF'}
+                  </button>
+                  <button class="btn btn-sm" onclick="replaceSourceFolder(${s.id})">Change</button>
+                  ${switchHtml(!!s.isEnabled, `toggleSource(${s.id}, ${!s.isEnabled})`, 'Enable source')}
+                  <button class="btn btn-sm btn-danger btn-icon" title="Remove source" onclick="removeSource(${s.id})"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                </div>
+              </div>
+            `;
+          }).join('') : `<div class="card muted" style="padding:28px;text-align:center;">No watched folders yet. Add one above or use Quick Add below.</div>`}
+        </div>
+
+        ${quickCandidates.length ? `
+          <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:8px;">
+            <span style="font-size:12px;font-weight:700;" class="sub">Quick Add Common Locations</span>
+            <div style="display:flex;flex-wrap:wrap;gap:7px;">
+              ${quickCandidates.map(q => `
+                <button class="btn btn-sm" data-path="${escapeHtml(q.path)}" onclick="quickAddSource(this.dataset.path)">
+                  <i data-lucide="${q.icon}" class="w-3.5 h-3.5"></i><span>+ ${escapeHtml(q.label)}</span>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+      `;
+    }
+
+    function renderRules() {
+      const q = state.ruleQuery.trim().toLowerCase();
+      const allRules = state.watcher.rules || [];
+      const filtered = allRules.filter(r =>
+        !q ||
+        (r.ruleName || '').toLowerCase().includes(q) ||
+        (r.keyword || '').toLowerCase().includes(q) ||
+        (r.destPath || '').toLowerCase().includes(q));
+
+      const destOptions = state.watcher.destinations || [];
+      const scopeOptions = [
+        { value: '*', label: 'All Watched Sources (*)' },
+        ...(state.watcher.sources || []).map(s => ({ value: s.folderPath, label: s.folderPath }))
+      ];
+      if (state.ruleDraft.watchPath && !scopeOptions.some(o => normalizePathKey(o.value) === normalizePathKey(state.ruleDraft.watchPath))) {
+        scopeOptions.push({ value: state.ruleDraft.watchPath, label: state.ruleDraft.watchPath });
+      }
+
+      return `
+        <div class="section-head">
+          <div>
+            <h1 class="section-title">Sorting Rules (${allRules.length})</h1>
+            <p class="section-sub">Evaluated top to bottom. Specific rules should stay above broad subject fallbacks.</p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-sm" onclick="exportRules()"><i data-lucide="download" class="w-3.5 h-3.5"></i>Export JSON</button>
+            <button class="btn btn-sm" onclick="importRules()"><i data-lucide="upload" class="w-3.5 h-3.5"></i>Import JSON</button>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <input id="rules-search-input" class="input" placeholder="Search rules by name, keyword, or destination..." value="${escapeHtml(state.ruleQuery)}" oninput="onRuleSearchInput(this.value)" />
+            <div id="rules-list-wrap" style="display:flex;flex-direction:column;gap:8px;">
+              ${renderRuleCards(filtered, allRules)}
+            </div>
+          </div>
+
+          <div class="card" style="padding:16px;display:flex;flex-direction:column;gap:11px;position:sticky;top:0;">
+            <div class="section-head">
+              <h2 style="font-size:14px;font-weight:800;margin:0;">${state.editingRuleId ? 'Edit Sorting Rule' : 'Add Sorting Rule'}</h2>
+              ${state.editingRuleId ? `<button class="btn btn-sm" onclick="cancelEditRule()">Cancel</button>` : ''}
+            </div>
+            <div>
+              <label style="font-size:11.5px;font-weight:700;display:block;margin-bottom:4px;" class="sub">Rule Name</label>
+              <input id="rf-name" class="input" placeholder="e.g. Physics - Optics" value="${escapeHtml(state.ruleDraft.ruleName)}" oninput="state.ruleDraft.ruleName=this.value" />
+            </div>
+            <div>
+              <label style="font-size:11.5px;font-weight:700;display:block;margin-bottom:4px;" class="sub">Keyword Pattern (| or , = OR, + = AND, * = all)</label>
+              <input id="rf-keyword" class="input mono" placeholder='e.g. ray optics | wave optics | ydse' value="${escapeHtml(state.ruleDraft.keyword)}" oninput="state.ruleDraft.keyword=this.value" />
+              <div class="muted" style="font-size:10.5px;margin-top:4px;">Tip: phrases containing "and" like <code>work, power and energy</code> keep their comma intact.</div>
+            </div>
+            <div>
+              <label style="font-size:11.5px;font-weight:700;display:block;margin-bottom:4px;" class="sub">Watch Scope</label>
+              <select id="rf-scope" class="select" onchange="state.ruleDraft.watchPath=this.value">
+                ${scopeOptions.map(o => `<option value="${escapeHtml(o.value)}" ${normalizePathKey(state.ruleDraft.watchPath || '*') === normalizePathKey(o.value) ? 'selected' : ''}>${escapeHtml(o.label)}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label style="font-size:11.5px;font-weight:700;display:block;margin-bottom:4px;" class="sub">Destination Folder</label>
+              <div style="display:flex;gap:6px;">
+                <select id="rf-dest" class="select" onchange="onRuleDestChanged(this)">
+                  ${destOptions.map(d => `<option value="${escapeHtml(d.path)}" ${normalizePathKey(state.ruleDraft.destPath) === normalizePathKey(d.path) ? 'selected' : ''}>${escapeHtml(d.name)}</option>`).join('')}
+                  ${state.ruleDraft.destPath && !destOptions.some(d => normalizePathKey(d.path) === normalizePathKey(state.ruleDraft.destPath))
+                    ? `<option value="${escapeHtml(state.ruleDraft.destPath)}" selected>${escapeHtml(state.ruleDraft.destName || state.ruleDraft.destPath)}</option>` : ''}
+                </select>
+                <button class="btn btn-sm" onclick="browseRuleDest()">Browse</button>
+              </div>
+              <div id="rf-dest-preview" class="muted mono trunc" style="font-size:10.5px;margin-top:4px;" title="${escapeHtml(state.ruleDraft.destPath)}">${escapeHtml(state.ruleDraft.destPath || 'Choose a folder')}</div>
+            </div>
+            <button class="btn btn-primary" onclick="saveRule()">${state.editingRuleId ? 'Update Rule' : 'Save Rule'}</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderRuleCards(filtered, allRules) {
+      if (!filtered.length) return `<div class="card muted" style="padding:20px;text-align:center;">No rules match your filter.</div>`;
+      const canReorder = !state.ruleQuery.trim();
+      return filtered.map((r) => {
+        const realIdx = allRules.findIndex(x => x.id === r.id);
+        const chips = String(r.keyword || '').split('|').map(s => s.trim()).filter(Boolean);
+        return `
+          <div class="card" style="padding:12px 13px;display:flex;flex-direction:column;gap:8px;${r.isEnabled === false ? 'opacity:0.62;' : ''}">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:7px;min-width:0;flex:1;">
+                <span class="mono muted" style="font-size:11px;">#${realIdx + 1}</span>
+                <span style="font-size:13px;font-weight:700;" class="trunc">${escapeHtml(r.ruleName || r.destName || 'Rule')}</span>
+                <span class="chip">${escapeHtml(!r.watchPath || r.watchPath === '*' ? 'All Sources' : r.watchPath)}</span>
+                ${r.isEnabled === false ? `<span class="pill pill-warn">Paused</span>` : ''}
+              </div>
+              <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+                ${canReorder ? `
+                  <button class="btn btn-sm btn-icon" title="Move up" ${realIdx <= 0 ? 'disabled' : ''} onclick="moveRule(${r.id}, -1)"><i data-lucide="chevron-up" class="w-3.5 h-3.5"></i></button>
+                  <button class="btn btn-sm btn-icon" title="Move down" ${realIdx >= allRules.length - 1 ? 'disabled' : ''} onclick="moveRule(${r.id}, 1)"><i data-lucide="chevron-down" class="w-3.5 h-3.5"></i></button>
+                ` : ''}
+                <button class="btn btn-sm btn-icon" title="Edit rule" onclick="editRule(${r.id})"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button>
+                ${switchHtml(r.isEnabled !== false, `toggleRule(${r.id}, ${!(r.isEnabled !== false)})`, 'Enable rule')}
+                <button class="btn btn-sm btn-danger btn-icon" title="Delete rule" onclick="deleteRule(${r.id})"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+              </div>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;">
+              ${chips.slice(0, 8).map(c => `<span class="chip">${escapeHtml(c)}</span>`).join('')}
+              ${chips.length > 8 ? `<span class="muted" style="font-size:11px;">+${chips.length - 8} more</span>` : ''}
+            </div>
+            <div style="font-size:11.5px;display:flex;align-items:center;gap:6px;" class="sub trunc" title="${escapeHtml(r.destPath)}">
+              <i data-lucide="arrow-right" class="w-3.5 h-3.5" style="color:var(--accent);flex-shrink:0;"></i>
+              <span class="mono trunc">${escapeHtml(r.destPath)}</span>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderTester() {
+      const t = state.testTrace;
+      return `
+        <div class="section-head">
+          <div>
+            <h1 class="section-title">Dry-Run Rule Tester</h1>
+            <p class="section-sub">Check which rule wins and why — without moving a single file on disk.</p>
+          </div>
+          <button class="btn" onclick="pickTestFile()"><i data-lucide="file-up" class="w-4 h-4"></i>Pick Real File (PDF / TXT)</button>
+        </div>
+
+        <div class="two-col">
+          <div class="card" style="padding:16px;display:flex;flex-direction:column;gap:10px;">
+            <h2 style="font-size:14px;font-weight:800;margin:0;">Full Priority Trace (All Rules)</h2>
+            <div>
+              <label style="font-size:11.5px;font-weight:700;display:block;margin-bottom:4px;" class="sub">Sample Filename</label>
+              <input id="tt-file" class="input" placeholder="e.g. together_notes.pdf or Haloalkane_DPP_01.pdf" value="${escapeHtml(state.testDraft.fileName)}" oninput="state.testDraft.fileName=this.value" />
+            </div>
+            <div>
+              <label style="font-size:11.5px;font-weight:700;display:block;margin-bottom:4px;" class="sub">Optional Source Path (for scope &amp; loop-guard check)</label>
+              <input id="tt-src" class="input mono" placeholder="e.g. C:\\Users\\...\\Downloads\\file.pdf" value="${escapeHtml(state.testDraft.sourcePath)}" oninput="state.testDraft.sourcePath=this.value" />
+            </div>
+            <div>
+              <label style="font-size:11.5px;font-weight:700;display:block;margin-bottom:4px;" class="sub">Optional Content Snippet (first page text)</label>
+              <textarea id="tt-snippet" class="textarea" placeholder="Paste extracted PDF/TXT content to test content fallback matching..." oninput="state.testDraft.contentSnippet=this.value">${escapeHtml(state.testDraft.contentSnippet)}</textarea>
+            </div>
+            <label style="display:flex;align-items:center;gap:8px;font-size:12px;" class="sub">
+              <input type="checkbox" ${state.testDraft.specificOnly ? 'checked' : ''} onchange="state.testDraft.specificOnly=this.checked" />
+              Skip generic extension-only fallback rules (Scan Now mode)
+            </label>
+            <button class="btn btn-primary" onclick="runFullTrace()">Run Priority Trace</button>
+          </div>
+
+          <div class="card" style="padding:16px;display:flex;flex-direction:column;gap:10px;">
+            <h2 style="font-size:14px;font-weight:800;margin:0;">Quick Single-Pattern Check</h2>
+            <input id="sp-pattern" class="input mono" placeholder="e.g. alcohol | phenol | ether" value="${escapeHtml(state.testDraft.singlePattern)}" oninput="state.testDraft.singlePattern=this.value" />
+            <button class="btn" onclick="runSinglePatternTest()">Test Pattern Against Filename</button>
+            ${state.singleTestResult ? `
+              <div class="card" style="padding:10px 12px;border-color:${state.singleTestResult.matched ? 'rgba(16,185,129,0.5)' : 'var(--border)'};">
+                <div style="font-weight:800;font-size:13px;color:${state.singleTestResult.matched ? 'var(--accent-text)' : 'var(--text-sub)'};">
+                  ${state.singleTestResult.matched ? 'MATCH ✓' : 'No Match'}
+                </div>
+                <div class="muted mono" style="font-size:11px;margin-top:4px;">Normalized: ${escapeHtml(state.singleTestResult.normalizedPattern || state.singleTestResult.keyword)}</div>
+              </div>
+            ` : ''}
+          </div>
+        </div>
+
+        ${t ? `
+          <div class="card" style="padding:16px;display:flex;flex-direction:column;gap:10px;">
+            <div class="section-head">
+              <div>
+                <div style="font-size:14px;font-weight:800;color:${t.blockedByLoopGuard ? 'var(--warn)' : t.matched ? 'var(--accent-text)' : 'var(--text-sub)'};">
+                  ${t.blockedByLoopGuard ? 'Blocked by Loop Guard' : t.matched ? `Winner: ${escapeHtml(t.winningRule?.ruleName || 'Rule')} (via ${escapeHtml(t.matchedVia)})` : 'No Rule Matched'}
+                </div>
+                <div class="section-sub">${escapeHtml(t.summary)}</div>
+              </div>
+              ${t.winningRule ? `<span class="chip mono">${escapeHtml(t.winningRule.destPath)}</span>` : ''}
+            </div>
+            <div style="display:flex;flex-direction:column;gap:6px;max-height:280px;overflow-y:auto;">
+              ${(t.trace || []).map((step, i) => `
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11.5px;padding:6px 10px;border-radius:8px;background:${step.matched ? 'var(--accent-soft)' : 'var(--input-bg)'};border:1px solid ${step.matched ? 'var(--border-strong)' : 'var(--border)'};">
+                  <span class="trunc"><strong>#${i + 1}</strong> ${escapeHtml(step.ruleName || 'Unnamed')} <span class="muted mono">(${escapeHtml(step.keyword)})</span></span>
+                  <span class="pill ${step.matched ? 'pill-on' : 'pill-off'}">${escapeHtml(step.reason)}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+      `;
+    }
+
+    function renderHistory() {
+      const h = state.history;
+      const selectedCount = h.selectedIds.size;
+      const hasMore = h.items.length < h.total && h.status !== 'missing';
+
+      return `
+        <div class="section-head">
+          <div>
+            <h1 class="section-title">History Log (${h.total})</h1>
+            <p class="section-sub">Showing ${h.items.length} of ${h.total} matching log entry(s). PDFs open directly in Uranium Docs; Locate reveals in Hydrogen.</p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            ${selectedCount > 0 ? `<button class="btn btn-primary btn-sm" onclick="undoSelectedHistory()">Undo Selected (${selectedCount})</button>` : ''}
+            <button class="btn btn-sm" onclick="clearUndoneHistory()">Clear Undone Rows</button>
+            <button class="btn btn-sm" onclick="loadHistory(true)"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>Refresh</button>
+          </div>
+        </div>
+
+        <div class="card" style="padding:10px 12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <input id="hist-search-input" class="input" style="flex:1;min-width:200px;" placeholder="Filter by filename, path, or rule..." value="${escapeHtml(h.search)}" oninput="onHistorySearchInput(this.value)" />
+          ${['all', 'active', 'undone', 'missing'].map(st => `
+            <button class="btn btn-sm ${h.status === st ? 'btn-primary' : ''}" onclick="setHistoryStatus('${st}')">${st[0].toUpperCase() + st.slice(1)}</button>
+          `).join('')}
+        </div>
+
+        <div id="history-rows-wrap" style="display:flex;flex-direction:column;gap:8px;">
+          ${h.items.length ? h.items.map(item => renderHistoryRow(item, true)).join('') : `<div class="card muted" style="padding:26px;text-align:center;">No matching history records found.</div>`}
+        </div>
+
+        ${hasMore ? `<button class="btn" style="align-self:center;" onclick="loadMoreHistory()">Load More (${h.total - h.items.length} remaining)</button>` : ''}
+      `;
+    }
+
+    function renderSettings() {
+      const s = state.settings;
+      const logs = state.watcher.engine?.logs || [];
+      return `
+        <div class="section-head">
+          <div>
+            <h1 class="section-title">Engine &amp; Settings</h1>
+            <p class="section-sub">Shared DB: <span class="mono">${escapeHtml(state.dbPath)}</span></p>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn btn-sm" onclick="optimizeRam()"><i data-lucide="sparkles" class="w-3.5 h-3.5"></i>Optimize RAM</button>
+            <button class="btn btn-sm btn-danger" onclick="hostCall('window.quitApp')"><i data-lucide="power" class="w-3.5 h-3.5"></i>Quit AutoWatcher</button>
+          </div>
+        </div>
+
+        <div class="equal-two-col">
+          <div class="card" style="padding:16px;display:flex;flex-direction:column;gap:12px;">
+            <h2 style="font-size:14px;font-weight:800;margin:0;">Behavior &amp; Tray</h2>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+              <div><div style="font-size:13px;font-weight:700;">Start with Windows</div><div class="muted" style="font-size:11.5px;">Launches silently in tray with zero WebView2 RAM</div></div>
+              ${switchHtml(!!s.startWithWindows, `toggleStartWithWindows(${!s.startWithWindows})`, 'Start with Windows')}
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+              <div><div style="font-size:13px;font-weight:700;">Close button hides to Tray</div><div class="muted" style="font-size:11.5px;">Frees UI memory while background watching continues</div></div>
+              ${switchHtml(!!s.minimizeToTray, `updateSetting('minimizeToTray', ${!s.minimizeToTray})`, 'Close hides to tray')}
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+              <div><div style="font-size:13px;font-weight:700;">Tray Notifications</div><div class="muted" style="font-size:11.5px;">Show a balloon alert when files are auto-moved while minimized</div></div>
+              ${switchHtml(!!s.notifications, `updateSetting('notifications', ${!s.notifications})`, 'Tray notifications')}
+            </div>
+          </div>
+
+          <div class="card" style="padding:16px;display:flex;flex-direction:column;gap:12px;">
+            <h2 style="font-size:14px;font-weight:800;margin:0;">Appearance</h2>
+            <div>
+              <label style="font-size:11.5px;font-weight:700;display:block;margin-bottom:5px;" class="sub">Theme</label>
+              <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;">
+                ${THEMES.map(th => `<button class="btn btn-sm ${s.theme === th ? 'btn-primary' : ''}" onclick="updateSetting('theme', '${th}')">${THEME_LABELS[th]}</button>`).join('')}
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+              <div><div style="font-size:13px;font-weight:700;">Liquid Glass Effects</div><div class="muted" style="font-size:11.5px;">Turn off for maximum speed / lowest GPU memory</div></div>
+              ${switchHtml(s.glass !== false, `updateSetting('glass', ${!(s.glass !== false)})`, 'Liquid glass')}
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="padding:16px;display:flex;flex-direction:column;gap:10px;">
+          <div class="section-head">
+            <h2 style="font-size:14px;font-weight:800;margin:0;">Live Engine Log (${logs.length})</h2>
+            <div style="display:flex;gap:7px;">
+              <button class="btn btn-sm" onclick="refreshLogs()">Refresh</button>
+              <button class="btn btn-sm" onclick="clearLogs()">Clear</button>
+            </div>
+          </div>
+          <div class="log-box selectable">${logs.length ? escapeHtml(logs.join('\n')) : 'No engine events recorded yet in this session.'}</div>
+        </div>
+      `;
+    }
+
+    function render() {
+      const host = document.getElementById('view-host');
+      if (!host) return;
+      if (state.section === 'overview') host.innerHTML = renderOverview();
+      else if (state.section === 'sources') host.innerHTML = renderSources();
+      else if (state.section === 'rules') host.innerHTML = renderRules();
+      else if (state.section === 'tester') host.innerHTML = renderTester();
+      else if (state.section === 'history') host.innerHTML = renderHistory();
+      else if (state.section === 'settings') host.innerHTML = renderSettings();
+      if (window.lucide?.createIcons) lucide.createIcons();
+    }
+
+    // Actions
+    async function refreshState() {
+      try {
+        const w = await hostCall('watcher.getState');
+        applyWatcher(w);
+        render();
+      } catch (e) { toast('Refresh failed: ' + e.message, 'error'); }
+    }
+
+    async function toggleMasterActive() {
+      try {
+        const res = await hostCall('watcher.setActive', { active: !state.watcher.active });
+        if (res?.watcher) applyWatcher(res.watcher);
+        render();
+      } catch (e) { toast('Toggle failed: ' + e.message, 'error'); }
+    }
+
+    async function retryEngineOwnership() {
+      try {
+        const res = await hostCall('app.retryEngineOwnership');
+        if (res?.watcher) applyWatcher(res.watcher);
+        toast(res?.ok ? 'Engine lock acquired!' : (res?.engineWarning || 'Still locked.'), res?.ok ? 'success' : 'error');
+        render();
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    async function scanNow(sourceId = null) {
+      if (state.scanning) return;
+      state.scanning = true;
+      render();
+      try {
+        const payload = { specificRulesOnly: true };
+        if (sourceId != null) payload.sourceId = Number(sourceId);
+        const res = await hostCall('watcher.scanNow', payload);
+        if (res?.watcher) applyWatcher(res.watcher);
+        toast(
+          res.movedCount > 0
+            ? `Scan moved ${res.movedCount} file(s) (${res.scannedCount} checked)`
+            : `Scan done: nothing to move (${res.scannedCount} checked)`,
+          res.movedCount > 0 ? 'success' : 'info'
+        );
+      } catch (e) { toast('Scan failed: ' + e.message, 'error'); }
+      finally { state.scanning = false; render(); }
+    }
+
+    async function simulateMove() {
+      try {
+        const res = await hostCall('watcher.simulateDownload');
+        toast(`Dropped "${res.fileName}" into ${res.sourceFolder}`, 'info');
+      } catch (e) { toast('Test failed: ' + e.message, 'error'); }
+    }
+
+    async function addSourceFolder() {
+      try {
+        const res = await hostCall('watcher.pickSourceFolder', { replaceId: 0, includeSubdirectories: false });
+        if (res?.ok && res.watcher) {
+          applyWatcher(res.watcher);
+          toast(`Watching ${res.folderPath}`, 'success');
+          render();
+        }
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    async function quickAddSource(path) {
+      try {
+        const res = await hostCall('watcher.addSourcePath', { folderPath: path, includeSubdirectories: false });
+        if (res?.ok && res.watcher) {
+          applyWatcher(res.watcher);
+          toast(`Added ${res.folderPath}`, 'success');
+          render();
+        } else if (res?.error) toast(res.error, 'error');
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    async function replaceSourceFolder(id) {
+      try {
+        const res = await hostCall('watcher.pickSourceFolder', { replaceId: Number(id) });
+        if (res?.ok && res.watcher) { applyWatcher(res.watcher); render(); }
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    async function toggleSource(id, enabled) {
+      try {
+        const res = await hostCall('watcher.toggleSource', { id: Number(id), isEnabled: !!enabled });
+        if (res?.watcher) applyWatcher(res.watcher);
+        render();
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    async function toggleSourceSubdirs(id, includeSubdirectories) {
+      try {
+        const res = await hostCall('watcher.setSourceSubdirs', { id: Number(id), includeSubdirectories: !!includeSubdirectories });
+        if (res?.watcher) applyWatcher(res.watcher);
+        render();
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    async function removeSource(id) {
+      try {
+        const res = await hostCall('watcher.removeSource', { id: Number(id) });
+        if (res?.watcher) applyWatcher(res.watcher);
+        toast('Watched source removed', 'info');
+        render();
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    function onRuleSearchInput(val) {
+      state.ruleQuery = val || '';
+      const q = state.ruleQuery.trim().toLowerCase();
+      const all = state.watcher.rules || [];
+      const filtered = all.filter(r =>
+        !q || (r.ruleName || '').toLowerCase().includes(q) || (r.keyword || '').toLowerCase().includes(q) || (r.destPath || '').toLowerCase().includes(q));
+      const wrap = document.getElementById('rules-list-wrap');
+      if (wrap) {
+        wrap.innerHTML = renderRuleCards(filtered, all);
+        if (window.lucide?.createIcons) lucide.createIcons();
+      }
+    }
+
+    function onRuleDestChanged(sel) {
+      state.ruleDraft.destPath = sel.value;
+      state.ruleDraft.destName = sel.options[sel.selectedIndex]?.text || '';
+      const p = document.getElementById('rf-dest-preview');
+      if (p) { p.textContent = state.ruleDraft.destPath || 'Choose a folder'; p.title = state.ruleDraft.destPath || ''; }
+    }
+
+    async function browseRuleDest() {
+      try {
+        const res = await hostCall('watcher.pickDestFolder');
+        if (res?.ok && res.path) {
+          state.ruleDraft.destPath = res.path;
+          state.ruleDraft.destName = res.name;
+          render();
+        }
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    function editRule(id) {
+      const r = (state.watcher.rules || []).find(x => x.id === id);
+      if (!r) return;
+      state.editingRuleId = r.id;
+      state.ruleDraft = { ruleName: r.ruleName || '', keyword: r.keyword || '', watchPath: r.watchPath || '*', destPath: r.destPath || '', destName: r.destName || '' };
+      render();
+      document.getElementById('rf-keyword')?.focus();
+    }
+
+    function cancelEditRule() {
+      state.editingRuleId = null;
+      const first = state.watcher.destinations?.[0];
+      state.ruleDraft = { ruleName: '', keyword: '', watchPath: '*', destPath: first?.path || '', destName: first?.name || '' };
+      render();
+    }
+
+    async function saveRule() {
+      try {
+        const existing = state.editingRuleId ? (state.watcher.rules || []).find(x => x.id === state.editingRuleId) : null;
+        const res = await hostCall('watcher.saveRule', {
+          id: state.editingRuleId || 0,
+          ruleName: state.ruleDraft.ruleName || state.ruleDraft.destName || 'Rule',
+          watchPath: state.ruleDraft.watchPath || '*',
+          keyword: state.ruleDraft.keyword,
+          destPath: state.ruleDraft.destPath,
+          isEnabled: existing ? existing.isEnabled !== false : true
+        });
+        if (res?.watcher) applyWatcher(res.watcher);
+        toast(state.editingRuleId ? 'Rule updated' : 'Rule created', 'success');
+        cancelEditRule();
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    async function toggleRule(id, enabled) {
+      try {
+        const res = await hostCall('watcher.toggleRule', { id: Number(id), isEnabled: !!enabled });
+        if (res?.watcher) applyWatcher(res.watcher);
+        render();
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    async function moveRule(id, delta) {
+      const rules = [...(state.watcher.rules || [])];
+      const idx = rules.findIndex(r => r.id === id);
+      const tgt = idx + delta;
+      if (idx < 0 || tgt < 0 || tgt >= rules.length) return;
+      const [item] = rules.splice(idx, 1);
+      rules.splice(tgt, 0, item);
+      state.watcher.rules = rules;
+      render();
+      try {
+        const res = await hostCall('watcher.reorderRules', { orderedIds: rules.map(r => r.id) });
+        if (res?.watcher) applyWatcher(res.watcher);
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    async function deleteRule(id) {
+      try {
+        if (state.editingRuleId === id) state.editingRuleId = null;
+        const res = await hostCall('watcher.deleteRule', { id: Number(id) });
+        if (res?.watcher) applyWatcher(res.watcher);
+        toast('Rule deleted', 'info');
+        render();
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    async function exportRules() {
+      try {
+        const res = await hostCall('watcher.exportRules');
+        if (res?.ok) toast(res.message, 'success');
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    async function importRules() {
+      try {
+        const res = await hostCall('watcher.importRules');
+        if (res?.ok) {
+          if (res.watcher) applyWatcher(res.watcher);
+          toast(res.message, 'success');
+          render();
+        } else if (res?.message) toast(res.message, 'error');
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    async function pickTestFile() {
+      try {
+        const res = await hostCall('watcher.pickTestFile');
+        if (res?.ok) {
+          state.testDraft.fileName = res.fileName || '';
+          state.testDraft.sourcePath = res.filePath || '';
+          state.testDraft.contentSnippet = res.contentSnippet || '';
+          render();
+          await runFullTrace();
+        }
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    async function runFullTrace() {
+      if (!state.testDraft.fileName.trim()) { toast('Enter a filename to test.', 'error'); return; }
+      try {
+        state.testTrace = await hostCall('watcher.testRule', {
+          fileName: state.testDraft.fileName,
+          sourcePath: state.testDraft.sourcePath,
+          contentSnippet: state.testDraft.contentSnippet,
+          specificRulesOnly: state.testDraft.specificOnly
+        });
+        render();
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    async function runSinglePatternTest() {
+      if (!state.testDraft.fileName.trim() || !state.testDraft.singlePattern.trim()) {
+        toast('Enter both a sample filename and pattern.', 'error');
+        return;
+      }
+      try {
+        state.singleTestResult = await hostCall('watcher.testRule', {
+          fileName: state.testDraft.fileName,
+          contentSnippet: state.testDraft.contentSnippet,
+          keyword: state.testDraft.singlePattern
+        });
+        render();
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    let _histDebounce = null;
+    function onHistorySearchInput(val) {
+      state.history.search = val || '';
+      clearTimeout(_histDebounce);
+      _histDebounce = setTimeout(() => loadHistory(true), 220);
+    }
+
+    function setHistoryStatus(status) {
+      state.history.status = status;
+      state.history.selectedIds.clear();
+      loadHistory(true);
+    }
+
+    function toggleHistorySelect(id, checked) {
+      if (checked) state.history.selectedIds.add(id);
+      else state.history.selectedIds.delete(id);
+      render();
+    }
+
+    async function loadHistory(reset = false) {
+      if (reset) {
+        state.history.limit = 50;
+        state.history.selectedIds.clear();
+      }
+      try {
+        const res = await hostCall('watcher.getHistory', {
+          limit: state.history.limit,
+          offset: 0,
+          search: state.history.search,
+          status: state.history.status
+        });
+        state.history.items = res?.items || [];
+        state.history.total = res?.total ?? 0;
+        state.history.loaded = true;
+        if (state.watcher.historyStats) {
+          state.watcher.historyStats.total = res?.totalAll ?? state.watcher.historyStats.total;
+          state.watcher.historyStats.activeMoved = res?.totalActive ?? state.watcher.historyStats.activeMoved;
+          state.watcher.historyStats.undone = res?.totalUndone ?? state.watcher.historyStats.undone;
+        }
+        syncChrome();
+        render();
+      } catch (e) { toast('Failed to load history: ' + e.message, 'error'); }
+    }
+
+    async function loadMoreHistory() {
+      state.history.limit += 50;
+      await loadHistory(false);
+    }
+
+    async function undoHistory(id) {
+      try {
+        const res = await hostCall('watcher.undo', { historyId: Number(id) });
+        toast(res?.message || (res?.ok ? 'Restored file.' : 'Undo failed.'), res?.ok ? 'success' : 'error');
+        await refreshState();
+        if (state.section === 'history') await loadHistory(false);
+      } catch (e) { toast('Undo failed: ' + e.message, 'error'); }
+    }
+
+    async function undoSelectedHistory() {
+      const ids = Array.from(state.history.selectedIds);
+      if (!ids.length) return;
+      try {
+        const res = await hostCall('watcher.undoBatch', { historyIds: ids });
+        toast(res?.message || 'Batch undo complete.', res?.ok ? 'success' : 'error');
+        state.history.selectedIds.clear();
+        await refreshState();
+        await loadHistory(false);
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    async function clearUndoneHistory() {
+      try {
+        const res = await hostCall('watcher.clearUndoneHistory');
+        toast(res?.message || 'Cleared undone logs.', 'info');
+        await refreshState();
+        await loadHistory(true);
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    async function openHistoryFile(path, missing) {
+      if (missing) { toast('File no longer exists at this location.', 'error'); return; }
+      try {
+        const res = await hostCall('watcher.openFile', { path });
+        if (res && !res.ok) toast(res.message, 'error');
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    async function locateHistoryFile(path) {
+      try {
+        const res = await hostCall('watcher.locateFile', { path });
+        if (res && !res.ok) toast(res.message, 'error');
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    async function updateSetting(key, val) {
+      state.settings[key] = val;
+      applyTheme();
+      render();
+      try {
+        await hostCall('app.saveSettings', { [key]: val });
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    function cycleTheme() {
+      const idx = THEMES.indexOf(state.settings.theme);
+      const next = THEMES[(idx + 1) % THEMES.length];
+      updateSetting('theme', next);
+    }
+
+    async function toggleStartWithWindows(enabled) {
+      try {
+        const res = await hostCall('app.setStartWithWindows', { enabled: !!enabled });
+        state.settings.startWithWindows = !!res?.enabled;
+        toast(res?.message || 'Updated Startup setting.', res?.ok ? 'success' : 'error');
+        render();
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    async function refreshLogs() {
+      try {
+        const res = await hostCall('watcher.getLogs');
+        if (res?.logs) state.watcher.engine.logs = res.logs;
+        render();
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    async function clearLogs() {
+      try {
+        const res = await hostCall('watcher.clearLogs');
+        if (res?.logs) state.watcher.engine.logs = res.logs;
+        render();
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    async function optimizeRam() {
+      try {
+        const stats = await hostCall('ram.optimize');
+        if (stats) state.ram = stats;
+        syncChrome();
+        toast(`RAM trimmed (${stats?.totalAppMb ?? stats?.privateMb ?? '?'} MB)`, 'success');
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    async function openHydrogen() {
+      try {
+        const res = await hostCall('app.openHydrogen');
+        if (res && !res.ok) toast(res.message, 'error');
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    async function openUranium() {
+      try {
+        const res = await hostCall('app.openUraniumDocs');
+        if (res && !res.ok) toast(res.message, 'error');
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    // Drag & Keyboard shortcuts
+    document.getElementById('title-drag-area')?.addEventListener('mousedown', (e) => {
+      if (e.button === 0 && e.detail === 1) hostCall('window.startDrag');
+    });
+    document.getElementById('title-drag-area')?.addEventListener('dblclick', () => {
+      hostCall('window.toggleMaximize');
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.ctrlKey && e.key >= '1' && e.key <= '6') {
+        const map = ['overview', 'sources', 'rules', 'tester', 'history', 'settings'];
+        setSection(map[Number(e.key) - 1]);
+      } else if (e.ctrlKey && e.key.toLowerCase() === 'r') {
+        e.preventDefault();
+        refreshState();
+      } else if (e.ctrlKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        const el = document.getElementById('rules-search-input') || document.getElementById('hist-search-input');
+        el?.focus();
+      } else if (e.key === 'Escape' && state.editingRuleId) {
+        cancelEditRule();
+      }
+    });
+
+    async function bootstrap() {
+      try {
+        if (!IS_NATIVE) {
+          applyTheme();
+          render();
+          return;
+        }
+        const boot = await hostCall('app.bootstrap');
+        if (!boot) return;
+        state.version = boot.version || '1.0.0';
+        state.dbPath = boot.dbPath || '';
+        state.machineName = boot.machineName || '';
+        state.engineOwned = boot.engineOwned !== false;
+        state.engineWarning = boot.engineWarning || null;
+        state.trayActive = !!boot.trayActive;
+        state.hasHydrogen = !!boot.hasHydrogen;
+        state.hasUranium = !!boot.hasUranium;
+        if (boot.settings) state.settings = boot.settings;
+        state.quickPaths = boot.quickPaths || [];
+        state.drives = boot.drives || [];
+        if (boot.ram) state.ram = boot.ram;
+        if (boot.watcher) applyWatcher(boot.watcher);
+        if (boot.initialSection) state.section = boot.initialSection;
+        applyTheme();
+        syncChrome();
+        if (state.section === 'history') await loadHistory(true);
+        else render();
+      } catch (e) {
+        toast('Startup failed: ' + e.message, 'error');
+        render();
+      }
+    }
+
+    bootstrap();
+  </script>
+</body>
+</html>

@@ -722,20 +722,37 @@ public sealed class WebHostBridge : IDisposable
             }
 
             // Auto-Watcher
+            case "watcher.openApp":
+            {
+                string? section = GetString(args, "section");
+                var (ok, msg) = await IpcBridgeService.OpenAutoWatcherAsync(section).ConfigureAwait(false);
+                return new { ok, message = msg };
+            }
+
             case "watcher.getState":
                 return await Task.Run(GetWatcherStatePayload).ConfigureAwait(false);
 
             case "watcher.setActive":
             {
                 bool active = GetBool(args, "active") ?? true;
-                return await Task.Run(() =>
+                return await Task.Run(async () =>
                 {
                     lock (_settingsLock)
                     {
                         _settings.AutoWatchEnabled = active;
                         _database.SaveSettings(_settings);
                     }
-                    _autoWatch.SetEnabled(active);
+                    if (IpcBridgeService.IsAutoWatcherRunning())
+                    {
+                        await IpcBridgeService.TrySendAsync(
+                            IpcBridgeService.AutoWatcherPipeName,
+                            new IpcBridgeMessage { Action = IpcBridgeService.ActionSetActive, Theme = active ? "on" : "off" },
+                            timeoutMs: 500).ConfigureAwait(false);
+                    }
+                    else if (!IpcBridgeService.IsAutoWatcherInstalled())
+                    {
+                        _autoWatch.SetEnabled(active);
+                    }
                     return (object)new { active, watcher = GetWatcherStatePayload() };
                 }).ConfigureAwait(false);
             }
@@ -770,7 +787,7 @@ public sealed class WebHostBridge : IDisposable
                         Id = id,
                         RuleName = ruleName,
                         WatchPath = string.IsNullOrWhiteSpace(watchPath) ? "*" : watchPath,
-                        KeywordPattern = keyword,
+                        KeywordPattern = AutoWatchService.NormalizeKeywordPatternInput(keyword),
                         DestinationPath = destPath,
                         SortOrder = sortOrder,
                         IsEnabled = isEnabled
@@ -1009,7 +1026,7 @@ public sealed class WebHostBridge : IDisposable
             .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
             .FirstOrDefault()?.InformationalVersion?.Split('+')[0]
             ?? asm.GetName().Version?.ToString(3)
-            ?? "3.0.0-beta.1";
+            ?? "3.0.0-beta.2";
         string activePhase = (_window as MainWindow)?.ActiveUiPhase ?? "v3-beta";
         string dbBak = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -3050,6 +3067,8 @@ public sealed class WebHostBridge : IDisposable
         return new
         {
             active = _settings.AutoWatchEnabled,
+            standaloneInstalled = IpcBridgeService.IsAutoWatcherInstalled(),
+            standaloneRunning = IpcBridgeService.IsAutoWatcherRunning(),
             sources,
             rules,
             history,

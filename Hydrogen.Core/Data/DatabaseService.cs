@@ -1050,6 +1050,97 @@ public sealed class DatabaseService
         }
     }
 
+    public IReadOnlyList<AutoWatchHistoryEntry> GetAutoWatchHistoryPage(
+        int limit = 100,
+        int offset = 0,
+        string? search = null,
+        bool includeUndone = true,
+        bool onlyUndone = false)
+    {
+        var list = new List<AutoWatchHistoryEntry>();
+        int safeLimit = Math.Clamp(limit, 1, 500);
+        int safeOffset = Math.Max(0, offset);
+        string? trimmed = string.IsNullOrWhiteSpace(search) ? null : search.Trim();
+
+        using var connection = OpenConfiguredConnection();
+        using var cmd = connection.CreateCommand();
+
+        var clauses = new List<string>();
+        if (onlyUndone)
+        {
+            clauses.Add("IsUndone = 1");
+        }
+        else if (!includeUndone)
+        {
+            clauses.Add("IsUndone = 0");
+        }
+
+        if (trimmed is not null)
+        {
+            clauses.Add("(OriginalPath LIKE $q COLLATE NOCASE OR DestinationPath LIKE $q COLLATE NOCASE OR RuleName LIKE $q COLLATE NOCASE)");
+            cmd.Parameters.AddWithValue("$q", $"%{trimmed}%");
+        }
+
+        string whereSql = clauses.Count > 0 ? $"WHERE {string.Join(" AND ", clauses)}" : string.Empty;
+        cmd.CommandText = $"""
+            SELECT Id, OriginalPath, DestinationPath, RuleName, MovedUtc, IsUndone
+            FROM AutoWatchHistory
+            {whereSql}
+            ORDER BY Id DESC
+            LIMIT $limit OFFSET $offset;
+            """;
+        cmd.Parameters.AddWithValue("$limit", safeLimit);
+        cmd.Parameters.AddWithValue("$offset", safeOffset);
+
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            list.Add(new AutoWatchHistoryEntry
+            {
+                Id = reader.GetInt64(0),
+                OriginalPath = reader.GetString(1),
+                DestinationPath = reader.GetString(2),
+                RuleName = reader.GetString(3),
+                MovedUtc = reader.GetString(4),
+                IsUndone = reader.GetInt32(5) != 0
+            });
+        }
+        return list;
+    }
+
+    public int GetAutoWatchHistoryCount(bool? isUndoneFilter = null, string? search = null)
+    {
+        string? trimmed = string.IsNullOrWhiteSpace(search) ? null : search.Trim();
+        using var connection = OpenConfiguredConnection();
+        using var cmd = connection.CreateCommand();
+
+        var clauses = new List<string>();
+        if (isUndoneFilter.HasValue)
+        {
+            clauses.Add(isUndoneFilter.Value ? "IsUndone = 1" : "IsUndone = 0");
+        }
+        if (trimmed is not null)
+        {
+            clauses.Add("(OriginalPath LIKE $q COLLATE NOCASE OR DestinationPath LIKE $q COLLATE NOCASE OR RuleName LIKE $q COLLATE NOCASE)");
+            cmd.Parameters.AddWithValue("$q", $"%{trimmed}%");
+        }
+
+        string whereSql = clauses.Count > 0 ? $"WHERE {string.Join(" AND ", clauses)}" : string.Empty;
+        cmd.CommandText = $"SELECT COUNT(*) FROM AutoWatchHistory {whereSql};";
+        return Convert.ToInt32(cmd.ExecuteScalar());
+    }
+
+    public int ClearUndoneAutoWatchHistory()
+    {
+        lock (_writeLock)
+        {
+            using var connection = OpenConfiguredConnection();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "DELETE FROM AutoWatchHistory WHERE IsUndone = 1;";
+            return cmd.ExecuteNonQuery();
+        }
+    }
+
     // =========================================================================
     // File Tags & File Notes
     // =========================================================================

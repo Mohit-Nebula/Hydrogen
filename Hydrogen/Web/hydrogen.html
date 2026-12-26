@@ -6196,6 +6196,15 @@
     }
 
     async function navigateToNav(id, push = true) {
+      if (id === 'autowatcher' && IS_NATIVE_HOST && (state.watcherStandaloneInstalled || state.watcherStandaloneRunning)) {
+        try {
+          const res = await hostCall('watcher.openApp');
+          if (res?.ok) {
+            showToast(res.message || 'Opened AutoWatcher', 'info');
+            return;
+          }
+        } catch (e) {}
+      }
       closeSubfoldersPopover();
       state.organizedHubTab = 'files';
       state.subfoldersSearch = '';
@@ -6939,6 +6948,8 @@
     function applyWatcherPayload(w) {
       if (!w) return;
       state.watcherActive = !!w.active;
+      state.watcherStandaloneInstalled = !!w.standaloneInstalled;
+      state.watcherStandaloneRunning = !!w.standaloneRunning;
       state.watcherSources = w.sources || [];
       state.watcherRules = w.rules || [];
       state.watcherLogs = w.history || [];

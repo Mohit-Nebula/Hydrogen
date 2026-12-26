@@ -12,4 +12,12 @@
 .bg-violet-500\/15{background-color:rgba(139,92,246,.15)}.border-violet-500\/30{border-color:rgba(139,92,246,.3)}.text-violet-400{color:#a78bfa}
 .bg-cyan-500\/15{background-color:rgba(6,182,212,.15)}.border-cyan-500\/30{border-color:rgba(6,182,212,.3)}.text-cyan-400{color:#22d3ee}.text-cyan-500{color:#06b6d4}
 .bg-rose-500\/15{background-color:rgba(244,63,94,.15)}.text-rose-500{color:#f43f5e}
-@media (min-width:1280px){.xl\:grid-cols-5{grid-template-columns:repeat(5,minmax(0,1fr))}.xl\:col-span-3{grid-column:span 3/span 3}.xl\:col-span-2{grid-column:span 2/span 2}}
+@media (min-width:1280px){.xl\:grid-cols-5{grid-template-columns:repeat(5,minmax(0,1fr))}.xl\:col-span-3{grid-column:span 3/span 3}.xl\:col-span-2{grid-column:span 2/span 2}.xl\:inline{display:inline}}
+@media (min-width:640px){.sm\:grid-cols-5{grid-template-columns:repeat(5,minmax(0,1fr))}.sm\:col-span-2{grid-column:span 2/span 2}}
+.bg-transparent{background-color:transparent}.outline-none{outline:2px solid transparent;outline-offset:2px}.leading-snug{line-height:1.375}.break-words{overflow-wrap:break-word}
+.pt-20{padding-top:5rem}.pb-1{padding-bottom:.25rem}.pb-2{padding-bottom:.5rem}.pr-3\.5{padding-right:.875rem}.p-8{padding:2rem}
+.w-40{width:10rem}.h-36{height:9rem}.max-w-lg{max-width:32rem}.max-w-xl{max-width:36rem}.max-w-\[160px\]{max-width:160px}.max-w-\[45\%\]{max-width:45%}
+.max-h-\[70vh\]{max-height:70vh}.max-h-\[80vh\]{max-height:80vh}.max-h-\[82vh\]{max-height:82vh}
+.hover\:bg-amber-500\/15:hover{background-color:rgba(245,158,11,.15)}.hover\:bg-blue-500\/15:hover{background-color:rgba(59,130,246,.15)}.hover\:bg-blue-500\/25:hover{background-color:rgba(59,130,246,.25)}.hover\:bg-red-500\/30:hover{background-color:rgba(239,68,68,.3)}
+.hover\:border-blue-500\/30:hover{border-color:rgba(59,130,246,.3)}.hover\:border-blue-500\/40:hover{border-color:rgba(59,130,246,.4)}
+.hover\:text-blue-400:hover{--tw-text-opacity:1;color:rgb(96 165 250/var(--tw-text-opacity,1))}.hover\:text-blue-500:hover{--tw-text-opacity:1;color:rgb(59 130 246/var(--tw-text-opacity,1))}
