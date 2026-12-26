@@ -1,14 +1,19 @@
+using System.Collections.Concurrent;
 using Hydrogen.Core.Data;
 using Hydrogen.Core.Models;
 
 namespace Hydrogen.Core.Services;
 
 /// <summary>
-/// Tracks recent file moves and renames so Ctrl+Z or History Undo restores items cleanly.
+/// Tracks recent file moves and renames so Ctrl+Z or History Undo restores items cleanly,
+/// including cross-volume moves via FileSystemService.MoveItemSafe.
 /// </summary>
 public sealed class UndoService
 {
-    private readonly Stack<UndoableOperation> _undoStack = new();
+    private const int MaxUndoStackSize = 50;
+
+    private readonly LinkedList<UndoableOperation> _undoStack = new();
+    private readonly ConcurrentDictionary<long, byte> _inFlightHistoryIds = new();
     private readonly object _lock = new();
     private readonly DatabaseService _database;
     private readonly FileSystemService _fileSystem;
@@ -30,11 +35,26 @@ public sealed class UndoService
         }
     }
 
+    public string? PeekDescription
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _undoStack.First?.Value.Description;
+            }
+        }
+    }
+
     public void Record(UndoableOperation operation)
     {
         lock (_lock)
         {
-            _undoStack.Push(operation);
+            _undoStack.AddFirst(operation);
+            while (_undoStack.Count > MaxUndoStackSize)
+            {
+                _undoStack.RemoveLast();
+            }
         }
     }
 
@@ -43,11 +63,12 @@ public sealed class UndoService
         UndoableOperation? op;
         lock (_lock)
         {
-            if (_undoStack.Count == 0)
+            if (_undoStack.First is null)
             {
                 return (false, "Nothing to undo.");
             }
-            op = _undoStack.Pop();
+            op = _undoStack.First.Value;
+            _undoStack.RemoveFirst();
         }
 
         return ExecuteUndo(op);
@@ -55,23 +76,35 @@ public sealed class UndoService
 
     public (bool Success, string Message) UndoAutoWatchEntry(long historyId)
     {
-        var entry = _database.GetAutoWatchHistoryById(historyId);
-        if (entry is null)
+        if (!_inFlightHistoryIds.TryAdd(historyId, 0))
         {
-            return (false, "History entry not found.");
-        }
-        if (entry.IsUndone)
-        {
-            return (false, "This move was already undone.");
+            return (false, "Undo is already in progress for this item.");
         }
 
-        var op = new UndoableOperation(
-            Description: $"Undo {entry.FileName}",
-            CurrentPath: entry.DestinationPath,
-            PreviousPath: entry.OriginalPath,
-            AutoWatchHistoryId: entry.Id);
+        try
+        {
+            var entry = _database.GetAutoWatchHistoryById(historyId);
+            if (entry is null)
+            {
+                return (false, "History entry not found.");
+            }
+            if (entry.IsUndone)
+            {
+                return (false, "This move was already undone.");
+            }
 
-        return ExecuteUndo(op);
+            var op = new UndoableOperation(
+                Description: $"Undo {entry.FileName}",
+                CurrentPath: entry.DestinationPath,
+                PreviousPath: entry.OriginalPath,
+                AutoWatchHistoryId: entry.Id);
+
+            return ExecuteUndo(op);
+        }
+        finally
+        {
+            _inFlightHistoryIds.TryRemove(historyId, out _);
+        }
     }
 
     private (bool Success, string Message) ExecuteUndo(UndoableOperation op)
@@ -84,32 +117,57 @@ public sealed class UndoService
                 return (false, "Invalid original directory.");
             }
 
-            if (!File.Exists(op.CurrentPath) && !Directory.Exists(op.CurrentPath))
+            bool isDir = Directory.Exists(op.CurrentPath);
+            bool isFile = File.Exists(op.CurrentPath);
+            if (!isDir && !isFile)
             {
                 return (false, $"Item no longer exists at {Path.GetFileName(op.CurrentPath)}.");
             }
 
             Directory.CreateDirectory(prevDir);
 
-            string target = op.PreviousPath;
-            if (File.Exists(target) || Directory.Exists(target))
-            {
-                target = FileSystemService.GetCollisionSafePath(
-                    prevDir,
-                    Path.GetFileName(op.PreviousPath),
-                    Directory.Exists(op.CurrentPath));
-            }
+            string desiredName = Path.GetFileName(op.PreviousPath);
+            string currentName = Path.GetFileName(op.CurrentPath);
+            string currentDir = Path.GetDirectoryName(op.CurrentPath) ?? string.Empty;
 
-            if (Directory.Exists(op.CurrentPath))
+            string target;
+            if (string.Equals(Path.TrimEndingDirectorySeparator(currentDir), Path.TrimEndingDirectorySeparator(prevDir), StringComparison.OrdinalIgnoreCase))
             {
-                Directory.Move(op.CurrentPath, target);
+                // Same directory rename undo
+                target = op.PreviousPath;
+                if ((File.Exists(target) || Directory.Exists(target)) &&
+                    !string.Equals(op.CurrentPath, target, StringComparison.OrdinalIgnoreCase))
+                {
+                    target = FileSystemService.GetCollisionSafePath(prevDir, desiredName, isDir);
+                }
+
+                target = _fileSystem.RenameItem(op.CurrentPath, Path.GetFileName(target));
             }
             else
             {
-                File.Move(op.CurrentPath, target);
+                // Move undo (handles cross-volume C:\ <-> D:\ cleanly!)
+                target = _fileSystem.MoveItemSafe(op.CurrentPath, prevDir);
+                if (!string.Equals(Path.GetFileName(target), desiredName, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(currentName, desiredName, StringComparison.OrdinalIgnoreCase) == false)
+                {
+                    try
+                    {
+                        string safeName = Path.GetFileName(FileSystemService.GetCollisionSafePath(prevDir, desiredName, isDir));
+                        target = _fileSystem.RenameItem(target, safeName);
+                    }
+                    catch
+                    {
+                        // Keep moved path if original name could not be restored
+                    }
+                }
             }
 
             _database.UpdateTagAndNotePath(op.CurrentPath, target);
+
+            if (isDir)
+            {
+                _database.UpdatePinnedFolderPath(op.CurrentPath, target);
+            }
 
             if (op.AutoWatchHistoryId.HasValue)
             {

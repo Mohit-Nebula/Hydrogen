@@ -17,6 +17,8 @@ public sealed class SystemMonitorService
         "sihost", "taskhostw", "ctfmon", "RuntimeBroker", "dllhost", "conhost",
         "SearchHost", "StartMenuExperienceHost", "ShellExperienceHost", "TextInputHost",
         "SecurityHealthService", "MsMpEng", "NisSrv", "audiodg", "spoolsv", "WmiPrvSE",
+        "TrustedInstaller", "tiworker", "taskmgr", "WUDFHost",
+        "Code", "devenv", "WindowsTerminal", "powershell", "pwsh", "Antigravity",
         "Hydrogen", "UraniumDocs", "msedgewebview2"
     };
 
@@ -245,7 +247,7 @@ public sealed class SystemMonitorService
             .ToList();
     }
 
-    public (bool Ok, string Message) TerminateBackgroundProcess(int pid)
+    public (bool Ok, string Message) TerminateBackgroundProcess(int pid, string? expectedProcessName = null)
     {
         if (pid <= 4 || pid == Environment.ProcessId)
         {
@@ -258,6 +260,11 @@ public sealed class SystemMonitorService
             if (CriticalSystemProcesses.Contains(proc.ProcessName))
             {
                 return (false, $"'{proc.ProcessName}' is a protected system process.");
+            }
+            if (!string.IsNullOrWhiteSpace(expectedProcessName) &&
+                !string.Equals(proc.ProcessName, expectedProcessName.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return (false, $"Process identity mismatch for PID {pid} (expected '{expectedProcessName}', found '{proc.ProcessName}'). Refresh the list and retry.");
             }
 
             string name = proc.ProcessName;

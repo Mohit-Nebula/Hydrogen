@@ -25,7 +25,11 @@ public sealed class DatabaseService
     private const string KeyPdfZoomStep = "PdfZoomStep";
     private const string KeyReadingMode = "ReadingMode";
     private const string KeyLastPath = "LastPath";
+    private const string KeyHydrogenUiPhase = "HydrogenUiPhase";
+    private const string KeyHydrogenBetaInitialized = "HydrogenBetaInitialized";
+    private const string KeyHydrogenRamLimitMb = "HydrogenRamLimitMb";
     private const string KeyPhase2Seeded = "Phase2AutoWatchSeeded";
+    private const int CurrentSchemaVersion = 3;
 
     private readonly string _connectionString;
     private readonly object _writeLock = new();
@@ -56,7 +60,8 @@ public sealed class DatabaseService
             DataSource = DatabasePath,
             Mode = SqliteOpenMode.ReadWriteCreate,
             Cache = SqliteCacheMode.Private,
-            Pooling = false
+            Pooling = false,
+            DefaultTimeout = 5
         }.ToString();
     }
 
@@ -383,7 +388,7 @@ public sealed class DatabaseService
                 ("Physics - AC", "alternating current | ac circuit | lcr circuit | kpp-19 | kpp 19", Path.Combine(vaultRoot, "Physics", "Alternating Current (AC)"), 24),
                 ("Physics - Modern Physics", "modern physics | photoelectric | kpp-21 | kpp 21 | kpp-22 | kpp 22", Path.Combine(vaultRoot, "Physics", "Modern Physics"), 25),
                 ("Physics - Capacitance", "capacitance | capatance | capacitor", Path.Combine(vaultRoot, "Physics", "Capacitance"), 26),
-                ("Maths - Vectors", "vectors | vectore | vector, 1d", Path.Combine(vaultRoot, "Maths", "Vectors"), 40),
+                ("Maths - Vectors", "vectors | vectore | vector", Path.Combine(vaultRoot, "Maths", "Vectors"), 40),
                 ("Physics - Work, Power & Energy", "work, power and energy | work energy power | wpe", Path.Combine(vaultRoot, "Physics", "Work, Power and Energy"), 28),
                 ("Physics - Waves", "wave motion | waves+physics | wave.pdf", Path.Combine(vaultRoot, "Physics", "Waves"), 29),
                 ("Physics - Syllabus & Articles", "151-physics-class-12 | physics+syllabus", Path.Combine(vaultRoot, "Physics", "Syllabus & Articles"), 30),
@@ -504,6 +509,15 @@ public sealed class DatabaseService
                 case KeyLastPath when !string.IsNullOrWhiteSpace(value):
                     settings.LastPath = value;
                     break;
+                case KeyHydrogenUiPhase when !string.IsNullOrWhiteSpace(value):
+                    settings.UiPhase = string.Equals(value, "v2-classic", StringComparison.OrdinalIgnoreCase) ? "v2-classic" : "v3-beta";
+                    break;
+                case KeyHydrogenBetaInitialized when bool.TryParse(value, out var betaInit):
+                    settings.BetaInitialized = betaInit;
+                    break;
+                case KeyHydrogenRamLimitMb when int.TryParse(value, out var ramLimit):
+                    settings.RamLimitMb = Math.Clamp(ramLimit, 200, 600);
+                    break;
             }
         }
 
@@ -540,6 +554,10 @@ public sealed class DatabaseService
                 Math.Clamp(settings.PdfZoomStep, 5, 50).ToString(), now);
             UpsertSetting(connection, tx, KeyReadingMode, settings.ReadingMode.ToString(), now);
             UpsertSetting(connection, tx, KeyLastPath, settings.LastPath, now);
+            UpsertSetting(connection, tx, KeyHydrogenUiPhase,
+                string.Equals(settings.UiPhase, "v2-classic", StringComparison.OrdinalIgnoreCase) ? "v2-classic" : "v3-beta", now);
+            UpsertSetting(connection, tx, KeyHydrogenBetaInitialized, settings.BetaInitialized.ToString(), now);
+            UpsertSetting(connection, tx, KeyHydrogenRamLimitMb, Math.Clamp(settings.RamLimitMb, 200, 600).ToString(), now);
 
             tx.Commit();
         }
@@ -674,7 +692,16 @@ public sealed class DatabaseService
             return;
         }
 
-        var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(newPath));
+        var normalized = Path.GetFullPath(newPath);
+        if (!string.Equals(Path.GetPathRoot(normalized), normalized, StringComparison.OrdinalIgnoreCase))
+        {
+            normalized = Path.TrimEndingDirectorySeparator(normalized);
+        }
+        var oldNorm = Path.GetFullPath(oldPath);
+        if (!string.Equals(Path.GetPathRoot(oldNorm), oldNorm, StringComparison.OrdinalIgnoreCase))
+        {
+            oldNorm = Path.TrimEndingDirectorySeparator(oldNorm);
+        }
         var name = Path.GetFileName(normalized) is { Length: > 0 } leaf ? leaf : normalized;
 
         lock (_writeLock)
@@ -684,7 +711,7 @@ public sealed class DatabaseService
             cmd.CommandText = "UPDATE PinnedFolders SET Path = $newPath, DisplayName = $name WHERE Path = $oldPath COLLATE NOCASE;";
             cmd.Parameters.AddWithValue("$newPath", normalized);
             cmd.Parameters.AddWithValue("$name", name);
-            cmd.Parameters.AddWithValue("$oldPath", Path.TrimEndingDirectorySeparator(Path.GetFullPath(oldPath)));
+            cmd.Parameters.AddWithValue("$oldPath", oldNorm);
             cmd.ExecuteNonQuery();
         }
     }
@@ -1168,6 +1195,13 @@ public sealed class DatabaseService
                 tagCmd.Parameters.AddWithValue("$old", oldPath);
                 tagCmd.ExecuteNonQuery();
             }
+            using (var tagCleanup = connection.CreateCommand())
+            {
+                tagCleanup.Transaction = tx;
+                tagCleanup.CommandText = "DELETE FROM FileTags WHERE FilePath = $old COLLATE NOCASE;";
+                tagCleanup.Parameters.AddWithValue("$old", oldPath);
+                tagCleanup.ExecuteNonQuery();
+            }
 
             using (var noteCmd = connection.CreateCommand())
             {
@@ -1177,7 +1211,55 @@ public sealed class DatabaseService
                 noteCmd.Parameters.AddWithValue("$old", oldPath);
                 noteCmd.ExecuteNonQuery();
             }
+            using (var noteCleanup = connection.CreateCommand())
+            {
+                noteCleanup.Transaction = tx;
+                noteCleanup.CommandText = "DELETE FROM FileNotes WHERE FilePath = $old COLLATE NOCASE;";
+                noteCleanup.Parameters.AddWithValue("$old", oldPath);
+                noteCleanup.ExecuteNonQuery();
+            }
 
+            // Keep PDF reading metadata aligned on move/rename (best-effort)
+            string[] pdfTables = { "PdfReadingState", "PdfBookmarks", "PdfNotes", "PdfIndexedFiles" };
+            foreach (var tbl in pdfTables)
+            {
+                using var upd = connection.CreateCommand();
+                upd.Transaction = tx;
+                upd.CommandText = tbl is "PdfReadingState" or "PdfNotes" or "PdfIndexedFiles"
+                    ? $"UPDATE OR IGNORE {tbl} SET FilePath = $new WHERE FilePath = $old COLLATE NOCASE;"
+                    : $"UPDATE {tbl} SET FilePath = $new WHERE FilePath = $old COLLATE NOCASE;";
+                upd.Parameters.AddWithValue("$new", newPath);
+                upd.Parameters.AddWithValue("$old", oldPath);
+                upd.ExecuteNonQuery();
+                if (tbl is "PdfReadingState" or "PdfNotes" or "PdfIndexedFiles")
+                {
+                    using var delOld = connection.CreateCommand();
+                    delOld.Transaction = tx;
+                    delOld.CommandText = $"DELETE FROM {tbl} WHERE FilePath = $old COLLATE NOCASE;";
+                    delOld.Parameters.AddWithValue("$old", oldPath);
+                    delOld.ExecuteNonQuery();
+                }
+            }
+
+            tx.Commit();
+        }
+    }
+
+    public void DeleteMetadataForPath(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath)) return;
+        lock (_writeLock)
+        {
+            using var connection = OpenConfiguredConnection();
+            using var tx = connection.BeginTransaction();
+            foreach (var tbl in new[] { "FileTags", "FileNotes", "PdfContentIndex", "PdfIndexedFiles" })
+            {
+                using var del = connection.CreateCommand();
+                del.Transaction = tx;
+                del.CommandText = $"DELETE FROM {tbl} WHERE FilePath = $path COLLATE NOCASE;";
+                del.Parameters.AddWithValue("$path", filePath);
+                del.ExecuteNonQuery();
+            }
             tx.Commit();
         }
     }
@@ -1268,7 +1350,7 @@ public sealed class DatabaseService
         using var connection = OpenConfiguredConnection();
         using var cmd = connection.CreateCommand();
 
-        if (_pdfFts5Available)
+        if (_fts5Available)
         {
             var tokens = query.Split(new[] { ' ', '\t', '-', '_', '.' }, StringSplitOptions.RemoveEmptyEntries);
             if (tokens.Length == 0)
@@ -1594,7 +1676,7 @@ public sealed class DatabaseService
                     prefs.PopupGlowEnabled = glow;
                     break;
                 case "AutoHibernateSeconds" when int.TryParse(val, out var hib):
-                    prefs.AutoHibernateSeconds = Math.Max(0, hib);
+                    prefs.AutoHibernateSeconds = Math.Clamp(hib, 0, 86400);
                     break;
                 case "UraniumRamLimitMb" when int.TryParse(val, out var ramLimit):
                     prefs.RamLimitMb = Math.Clamp(ramLimit, 200, 600);
@@ -1609,10 +1691,10 @@ public sealed class DatabaseService
                     prefs.FsTimerPosition = val;
                     break;
                 case "FsTimerCustomX" when double.TryParse(val, System.Globalization.CultureInfo.InvariantCulture, out var cx):
-                    prefs.FsTimerCustomX = cx;
+                    prefs.FsTimerCustomX = double.IsFinite(cx) ? cx : -1;
                     break;
                 case "FsTimerCustomY" when double.TryParse(val, System.Globalization.CultureInfo.InvariantCulture, out var cy):
-                    prefs.FsTimerCustomY = cy;
+                    prefs.FsTimerCustomY = double.IsFinite(cy) ? cy : -1;
                     break;
                 case "FsTimerCompact" when bool.TryParse(val, out var compact):
                     prefs.FsTimerCompact = compact;
@@ -1766,20 +1848,64 @@ public sealed class DatabaseService
         cmd.ExecuteNonQuery();
     }
 
+    private bool _walInitialized;
+
+    public int GetSchemaVersion()
+    {
+        using var connection = OpenConfiguredConnection();
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "PRAGMA user_version;";
+        return Convert.ToInt32(cmd.ExecuteScalar());
+    }
+
+    public void BackupDatabaseTo(string destinationPath)
+    {
+        if (string.IsNullOrWhiteSpace(destinationPath)) return;
+        lock (_writeLock)
+        {
+            using var src = OpenConfiguredConnection();
+            using var dst = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = destinationPath,
+                Mode = SqliteOpenMode.ReadWriteCreate,
+                Pooling = false
+            }.ToString());
+            dst.Open();
+            src.BackupDatabase(dst);
+        }
+    }
+
     private SqliteConnection OpenConfiguredConnection()
     {
         var connection = new SqliteConnection(_connectionString);
         connection.Open();
 
         using var pragmaCmd = connection.CreateCommand();
-        pragmaCmd.CommandText = """
-            PRAGMA journal_mode = WAL;
-            PRAGMA cache_size = -4000;
-            PRAGMA temp_store = FILE;
-            PRAGMA synchronous = NORMAL;
-            PRAGMA foreign_keys = ON;
-            """;
-        pragmaCmd.ExecuteNonQuery();
+        if (!_walInitialized)
+        {
+            pragmaCmd.CommandText = $"""
+                PRAGMA busy_timeout = 5000;
+                PRAGMA journal_mode = WAL;
+                PRAGMA cache_size = -4000;
+                PRAGMA temp_store = FILE;
+                PRAGMA synchronous = NORMAL;
+                PRAGMA foreign_keys = ON;
+                PRAGMA user_version = {CurrentSchemaVersion};
+                """;
+            pragmaCmd.ExecuteNonQuery();
+            _walInitialized = true;
+        }
+        else
+        {
+            pragmaCmd.CommandText = """
+                PRAGMA busy_timeout = 5000;
+                PRAGMA cache_size = -4000;
+                PRAGMA temp_store = FILE;
+                PRAGMA synchronous = NORMAL;
+                PRAGMA foreign_keys = ON;
+                """;
+            pragmaCmd.ExecuteNonQuery();
+        }
 
         return connection;
     }
@@ -1877,7 +2003,7 @@ public sealed class DatabaseService
         using var connection = OpenConfiguredConnection();
         using var cmd = connection.CreateCommand();
 
-        if (_pdfFts5Available)
+        if (_fts5Available)
         {
             var tokens = query.Split(new[] { ' ', '\t', '-', '_', '.' }, StringSplitOptions.RemoveEmptyEntries);
             if (tokens.Length == 0) return results;
@@ -1888,7 +2014,7 @@ public sealed class DatabaseService
                        COALESCE(f.PageCount, 0) AS TotalPages,
                        snippet(PdfContentIndex, 3, '', '', '...', 16) AS MatchSnippet
                 FROM PdfContentIndex c
-                LEFT JOIN PdfIndexedFiles f ON f.FilePath = c.FilePath
+                LEFT JOIN PdfIndexedFiles f ON f.FilePath = c.FilePath COLLATE NOCASE
                 WHERE PdfContentIndex MATCH $q
                 LIMIT $limit;
                 """;
@@ -1902,7 +2028,7 @@ public sealed class DatabaseService
                        COALESCE(f.PageCount, 0) AS TotalPages,
                        substr(c.PageText, 1, 140) AS MatchSnippet
                 FROM PdfContentIndex c
-                LEFT JOIN PdfIndexedFiles f ON f.FilePath = c.FilePath
+                LEFT JOIN PdfIndexedFiles f ON f.FilePath = c.FilePath COLLATE NOCASE
                 WHERE c.PageText LIKE $q COLLATE NOCASE OR c.FileName LIKE $q COLLATE NOCASE
                 LIMIT $limit;
                 """;

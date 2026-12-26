@@ -29,10 +29,16 @@ public sealed class PdfFileAssociationService
 
         string? procPath = Environment.ProcessPath;
         if (!string.IsNullOrWhiteSpace(procPath) &&
-            procPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+            Path.GetFileName(procPath).Equals("UraniumDocs.exe", StringComparison.OrdinalIgnoreCase) &&
             File.Exists(procPath))
         {
             return procPath;
+        }
+
+        string? resolved = IpcBridgeService.ResolveCompanionExecutable("UraniumDocs", "UraniumDocs.exe");
+        if (!string.IsNullOrWhiteSpace(resolved))
+        {
+            return resolved;
         }
 
         return Path.Combine(AppContext.BaseDirectory, "UraniumDocs.exe");

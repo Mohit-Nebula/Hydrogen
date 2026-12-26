@@ -12,6 +12,7 @@ public sealed class SpotlightSearchService
     private readonly DatabaseService _database;
     private readonly FileSystemService _fileSystem;
     private int _isIndexing;
+    private int _rebuildRequested;
 
     public SpotlightSearchService(DatabaseService database, FileSystemService fileSystem)
     {
@@ -28,12 +29,20 @@ public sealed class SpotlightSearchService
     {
         if (Interlocked.CompareExchange(ref _isIndexing, 1, 0) != 0)
         {
+            Interlocked.Exchange(ref _rebuildRequested, 1);
             return 0;
         }
 
+        int total = 0;
         try
         {
-            return await Task.Run(() => BuildIndexCore(cancellationToken), cancellationToken).ConfigureAwait(false);
+            do
+            {
+                Interlocked.Exchange(ref _rebuildRequested, 0);
+                total = await Task.Run(() => BuildIndexCore(cancellationToken), cancellationToken).ConfigureAwait(false);
+            }
+            while (!cancellationToken.IsCancellationRequested && Interlocked.Exchange(ref _rebuildRequested, 0) != 0);
+            return total;
         }
         finally
         {
@@ -53,7 +62,7 @@ public sealed class SpotlightSearchService
 
         foreach (var src in _database.GetAutoWatchSources())
         {
-            if (Directory.Exists(src.FolderPath))
+            if (src.IsEnabled && Directory.Exists(src.FolderPath))
             {
                 roots.Add((src.FolderPath, Path.GetFileName(src.FolderPath) is { Length: > 0 } n ? n : src.FolderPath));
             }
@@ -80,12 +89,12 @@ public sealed class SpotlightSearchService
         {
             IgnoreInaccessible = true,
             RecurseSubdirectories = true,
-            AttributesToSkip = FileAttributes.System | FileAttributes.Hidden
+            AttributesToSkip = FileAttributes.System | FileAttributes.Hidden | FileAttributes.ReparsePoint
         };
 
         foreach (var (rootPath, vaultName) in roots)
         {
-            if (cancellationToken.IsCancellationRequested)
+            if (cancellationToken.IsCancellationRequested || entries.Count >= 15000)
             {
                 break;
             }

@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Diagnostics;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text.Json;
 using Hydrogen.Core.Data;
@@ -5,8 +7,11 @@ using Hydrogen.Core.Interop;
 using Hydrogen.Core.Models;
 using Hydrogen.Core.Services;
 using Hydrogen.Services;
+using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.Web.WebView2.Core;
 using Windows.Data.Pdf;
 using Windows.Graphics;
@@ -18,6 +23,17 @@ namespace Hydrogen;
 
 public sealed partial class MainWindow : Window
 {
+    private const string LocalAppOrigin = "https://hydrogen.local/";
+    private const string LocalImgHost = "localimg.hydrogen";
+
+    private static readonly HashSet<string> AllowedLocalMediaExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg", ".ico", ".tif", ".tiff", ".avif",
+        ".pdf",
+        ".mp4", ".m4v", ".webm", ".mov", ".mkv", ".avi", ".wmv",
+        ".mp3", ".wav", ".ogg", ".m4a", ".aac", ".flac"
+    };
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
@@ -35,11 +51,18 @@ public sealed partial class MainWindow : Window
     private readonly AppSettings _settings;
     private readonly string? _initialFolderPath;
     private readonly WebHostBridge _bridge;
+    private readonly DebouncedWatcherService _activeFolderWatcher = new(debounceMs: 350);
     private readonly SemaphoreSlim _thumbSemaphore = new(2, 2);
+    private readonly object _spotlightDebounceLock = new();
+    private Timer? _spotlightDebounceTimer;
     private uint _webViewBrowserPid;
+    private string? _pendingRevealFolder;
+    private string _activeUiPhase;
 
-    private bool _webReady;
-    private bool _disposed;
+    private volatile bool _webReady;
+    private volatile bool _disposed;
+    private volatile bool _isMinimized;
+    private int _disposedFlag;
     private bool _wasMaximizedBeforeFullscreen = true;
 
     public MainWindow(
@@ -65,7 +88,13 @@ public sealed partial class MainWindow : Window
         _duplicateFinder = duplicateFinder;
         _pdfIndex = pdfIndex;
         _settings = settings.Clone();
+        _activeUiPhase = string.Equals(_settings.UiPhase, "v2-classic", StringComparison.OrdinalIgnoreCase)
+            ? "v2-classic"
+            : "v3-beta";
         _initialFolderPath = initialFolderPath;
+        _pendingRevealFolder = !string.IsNullOrWhiteSpace(initialFolderPath) && Directory.Exists(initialFolderPath)
+            ? Path.GetFullPath(initialFolderPath)
+            : null;
 
         InitializeComponent();
 
@@ -77,6 +106,9 @@ public sealed partial class MainWindow : Window
             _ramGovernor,
             _undoService,
             _autoWatch,
+            _spotlight,
+            _duplicateFinder,
+            _pdfIndex,
             _settings,
             PostJsonEvent);
 
@@ -90,6 +122,99 @@ public sealed partial class MainWindow : Window
             if (_disposed || _settings.UltraFastMode) return;
             await _spotlight.RebuildIndexAsync().ConfigureAwait(false);
         });
+    }
+
+    internal string ActiveUiPhase => _activeUiPhase;
+
+    internal void WatchActiveFolder(string? folderPath)
+    {
+        if (_disposed) return;
+        _activeFolderWatcher.Watch(folderPath);
+    }
+
+    internal void EnsureV2BackupsOnce()
+    {
+        try
+        {
+            string dataDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Hydrogen");
+            string dbBak = Path.Combine(dataDir, "hydrogen.db.v2.bak");
+            if (!File.Exists(dbBak))
+            {
+                _database.BackupDatabaseTo(dbBak);
+            }
+            string? v2State = _database.GetSetting("WebUiState");
+            if (!string.IsNullOrWhiteSpace(v2State) && string.IsNullOrWhiteSpace(_database.GetSetting("WebUiState_v2_backup")))
+            {
+                _database.SaveSetting("WebUiState_v2_backup", v2State);
+            }
+        }
+        catch (Exception ex)
+        {
+            App.LogError("EnsureV2BackupsOnce", ex);
+        }
+    }
+
+    internal Task SwitchUiPhaseAsync(string phase)
+    {
+        string normalized = string.Equals(phase, "v2-classic", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(phase, "v2", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(phase, "classic", StringComparison.OrdinalIgnoreCase)
+            ? "v2-classic"
+            : "v3-beta";
+
+        if (normalized == "v3-beta")
+        {
+            EnsureV2BackupsOnce();
+        }
+
+        _activeUiPhase = normalized;
+        _settings.UiPhase = normalized;
+        if (normalized == "v3-beta")
+        {
+            _settings.BetaInitialized = true;
+        }
+        _database.SaveSettings(_settings);
+
+        var tcs = new TaskCompletionSource<bool>();
+        if (!DispatcherQueue.TryEnqueue(() =>
+        {
+            try
+            {
+                if (!_disposed && ExplorerWebView?.CoreWebView2 is { } core)
+                {
+                    _webReady = false;
+                    core.Navigate(GetPhasePageUri(normalized));
+                }
+            }
+            catch (Exception ex)
+            {
+                App.LogError("SwitchUiPhaseAsync", ex);
+            }
+            finally
+            {
+                tcs.TrySetResult(true);
+            }
+        }))
+        {
+            tcs.TrySetResult(false);
+        }
+
+        return tcs.Task;
+    }
+
+    private string GetPhasePageUri(string phase)
+    {
+        if (string.Equals(phase, "v3-beta", StringComparison.OrdinalIgnoreCase))
+        {
+            string v3Path = Path.Combine(AppContext.BaseDirectory, "Web", "hydrogen-v3.html");
+            if (File.Exists(v3Path))
+            {
+                return $"{LocalAppOrigin}hydrogen-v3.html";
+            }
+        }
+        return $"{LocalAppOrigin}hydrogen.html";
     }
 
     private void ConfigureFramelessWindow()
@@ -121,7 +246,14 @@ public sealed partial class MainWindow : Window
     {
         _ramGovernor.MemoryUpdated += OnMemoryUpdated;
         _autoWatch.FileOrganized += OnAutoWatchFileOrganized;
+        _activeFolderWatcher.FolderChanged += OnActiveFolderChanged;
         Closed += OnWindowClosed;
+    }
+
+    private void OnActiveFolderChanged(object? sender, string folderPath)
+    {
+        if (_disposed || !_webReady || _isMinimized) return;
+        PostEvent("folderChanged", new { path = folderPath });
     }
 
     private async Task InitializeWebViewAsync()
@@ -140,10 +272,14 @@ public sealed partial class MainWindow : Window
                     "--js-flags=--max-old-space-size=96 --renderer-process-limit=1 " +
                     "--disk-cache-size=16777216 --media-cache-size=16777216 " +
                     "--disable-features=msSmartScreenProtection,Translate,OptimizationHints,MediaRouter " +
-                    "--disable-background-networking --disable-default-apps --disable-extensions --disable-sync --disable-translate"
+                    "--disable-background-networking --disable-component-update --no-pings " +
+                    "--disable-default-apps --disable-extensions --disable-sync --disable-translate"
             };
             var env = await CoreWebView2Environment.CreateWithOptionsAsync(null, userDataDir, envOptions);
+            if (_disposed) return;
+
             await ExplorerWebView.EnsureCoreWebView2Async(env);
+            if (_disposed) return;
 
             var core = ExplorerWebView.CoreWebView2;
             _webViewBrowserPid = core.BrowserProcessId;
@@ -154,83 +290,233 @@ public sealed partial class MainWindow : Window
             core.Settings.AreDefaultScriptDialogsEnabled = true;
             core.Settings.IsZoomControlEnabled = false;
             core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+            core.Settings.AreHostObjectsAllowed = false;
+            core.Settings.IsGeneralAutofillEnabled = false;
+            core.Settings.IsPasswordAutosaveEnabled = false;
+#if !DEBUG
+            core.Settings.AreDevToolsEnabled = false;
+#endif
 
             string webDir = Path.Combine(AppContext.BaseDirectory, "Web");
             core.SetVirtualHostNameToFolderMapping(
                 "hydrogen.local",
                 webDir,
-                CoreWebView2HostResourceAccessKind.Allow);
+                CoreWebView2HostResourceAccessKind.DenyCors);
 
             core.AddWebResourceRequestedFilter("https://localimg.hydrogen/*", CoreWebView2WebResourceContext.All);
             core.WebResourceRequested += OnLocalImageRequested;
             core.WebMessageReceived += OnWebMessageReceived;
             core.NavigationCompleted += OnNavigationCompleted;
+            core.NavigationStarting += OnNavigationStarting;
+            core.FrameNavigationStarting += OnNavigationStarting;
+            core.NewWindowRequested += OnNewWindowRequested;
+            core.PermissionRequested += OnPermissionRequested;
+            core.DownloadStarting += OnDownloadStarting;
+            core.ProcessFailed += OnWebViewProcessFailed;
 
-            core.Navigate("https://hydrogen.local/hydrogen.html");
+            if (_activeUiPhase == "v3-beta")
+            {
+                EnsureV2BackupsOnce();
+            }
+
+            core.Navigate(GetPhasePageUri(_activeUiPhase));
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"WebView2 init failed: {ex}");
+            App.LogError("InitializeWebViewAsync", ex);
+            ShowNativeErrorFallback($"WebView2 could not initialize: {ex.Message}");
         }
+    }
+
+    private void OnNavigationStarting(CoreWebView2 sender, CoreWebView2NavigationStartingEventArgs args)
+    {
+        if (string.IsNullOrWhiteSpace(args.Uri)) return;
+        if (args.Uri.Equals("about:blank", StringComparison.OrdinalIgnoreCase)) return;
+        if (args.Uri.StartsWith(LocalAppOrigin, StringComparison.OrdinalIgnoreCase)) return;
+
+        // Hard lock: keep privileged WebView2 strictly on https://hydrogen.local/
+        args.Cancel = true;
+    }
+
+    private void OnNewWindowRequested(CoreWebView2 sender, CoreWebView2NewWindowRequestedEventArgs args)
+    {
+        args.Handled = true;
+    }
+
+    private void OnPermissionRequested(CoreWebView2 sender, CoreWebView2PermissionRequestedEventArgs args)
+    {
+        args.State = CoreWebView2PermissionState.Deny;
+    }
+
+    private void OnDownloadStarting(CoreWebView2 sender, CoreWebView2DownloadStartingEventArgs args)
+    {
+        args.Cancel = true;
+        args.Handled = true;
+    }
+
+    private void OnWebViewProcessFailed(CoreWebView2 sender, CoreWebView2ProcessFailedEventArgs args)
+    {
+        App.LogError("WebView2ProcessFailed", new Exception($"{args.ProcessFailedKind} (reason: {args.Reason})"));
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_disposed) return;
+            if (args.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited ||
+                args.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
+            {
+                ShowNativeErrorFallback("The Hydrogen UI renderer crashed or stopped responding. You can reload or revert to v2 Classic.");
+            }
+        });
+    }
+
+    private void ShowNativeErrorFallback(string message)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_disposed) return;
+            try
+            {
+                var panel = new StackPanel
+                {
+                    Spacing = 12,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    MaxWidth = 520,
+                    Padding = new Thickness(32)
+                };
+                panel.Children.Add(new TextBlock
+                {
+                    Text = "Hydrogen UI Recovery",
+                    FontSize = 22,
+                    FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+                    Foreground = new SolidColorBrush(Colors.White)
+                });
+                panel.Children.Add(new TextBlock
+                {
+                    Text = message,
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(220, 203, 213, 225))
+                });
+                var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+                var retryBtn = new Button { Content = "Retry" };
+                retryBtn.Click += (_, _) =>
+                {
+                    Content = ExplorerWebView;
+                    try { ExplorerWebView.CoreWebView2?.Navigate(GetPhasePageUri(_activeUiPhase)); }
+                    catch { _ = InitializeWebViewAsync(); }
+                };
+                var v2Btn = new Button { Content = "Switch to v2 Classic" };
+                v2Btn.Click += async (_, _) =>
+                {
+                    Content = ExplorerWebView;
+                    await SwitchUiPhaseAsync("v2-classic");
+                };
+                buttons.Children.Add(retryBtn);
+                buttons.Children.Add(v2Btn);
+                panel.Children.Add(buttons);
+
+                Content = new Grid
+                {
+                    Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 6, 11, 24)),
+                    Children = { panel }
+                };
+            }
+            catch
+            {
+                // Best effort fallback
+            }
+        });
     }
 
     private void OnNavigationCompleted(CoreWebView2 sender, CoreWebView2NavigationCompletedEventArgs args)
     {
+        if (!args.IsSuccess)
+        {
+            App.LogError("NavigationCompleted", new Exception($"Navigation failed: {args.WebErrorStatus}"));
+            return;
+        }
+
         _webReady = true;
         PushWindowState();
         PostEvent("ramUpdate", _bridge.FormatMemoryStats(_ramGovernor.GetMemoryStats()));
 
-        if (!string.IsNullOrWhiteSpace(_initialFolderPath) && Directory.Exists(_initialFolderPath))
+        if (!string.IsNullOrWhiteSpace(_pendingRevealFolder) && Directory.Exists(_pendingRevealFolder))
         {
-            PostEvent("revealFolder", new { path = Path.GetFullPath(_initialFolderPath) });
+            string folder = _pendingRevealFolder;
+            _pendingRevealFolder = null;
+            PostEvent("revealFolder", new { path = folder });
         }
     }
 
     private async void OnWebMessageReceived(CoreWebView2 sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
-        _ramGovernor.NotifyUserActivity();
-        string raw = args.WebMessageAsJson;
-        if (string.IsNullOrWhiteSpace(raw))
+        try
         {
-            return;
-        }
+            // Origin verification: only https://hydrogen.local/ may call privileged host RPCs
+            if (string.IsNullOrWhiteSpace(args.Source) ||
+                !args.Source.StartsWith(LocalAppOrigin, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
 
-        // CoreWebView2 returns JSON string literal if postMessage was passed a string
-        if (raw.StartsWith('"'))
+            _ramGovernor.NotifyUserActivity();
+            string raw = args.WebMessageAsJson;
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return;
+            }
+
+            if (raw.StartsWith('"'))
+            {
+                try
+                {
+                    raw = JsonSerializer.Deserialize<string>(raw) ?? raw;
+                }
+                catch
+                {
+                    // Use raw as-is
+                }
+            }
+
+            string responseJson = await _bridge.HandleMessageAsync(raw).ConfigureAwait(false);
+            PostJsonEvent(responseJson);
+        }
+        catch (Exception ex)
         {
-            try
-            {
-                raw = JsonSerializer.Deserialize<string>(raw) ?? raw;
-            }
-            catch
-            {
-                // Use raw as-is
-            }
+            App.LogError("OnWebMessageReceived", ex);
         }
+    }
 
-        string responseJson = await _bridge.HandleMessageAsync(raw).ConfigureAwait(false);
-        PostJsonEvent(responseJson);
+    internal void SetWasMaximizedBeforeFullscreen(bool maximized)
+    {
+        _wasMaximizedBeforeFullscreen = maximized;
     }
 
     internal (bool isFullscreen, bool isMaximized) ToggleFullscreen()
     {
-        bool currentlyFull = AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
-        if (currentlyFull)
+        try
         {
-            AppWindow.SetPresenter(AppWindowPresenterKind.Overlapped);
-            if (AppWindow.Presenter is OverlappedPresenter p)
+            bool currentlyFull = AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
+            if (currentlyFull)
             {
-                p.SetBorderAndTitleBar(hasBorder: true, hasTitleBar: false);
-                if (_wasMaximizedBeforeFullscreen)
+                AppWindow.SetPresenter(AppWindowPresenterKind.Overlapped);
+                if (AppWindow.Presenter is OverlappedPresenter p)
                 {
-                    p.Maximize();
+                    p.SetBorderAndTitleBar(hasBorder: true, hasTitleBar: false);
+                    if (_wasMaximizedBeforeFullscreen)
+                    {
+                        p.Maximize();
+                    }
                 }
             }
+            else
+            {
+                _wasMaximizedBeforeFullscreen = AppWindow.Presenter is OverlappedPresenter op && op.State == OverlappedPresenterState.Maximized;
+                AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
+            }
         }
-        else
+        catch (Exception ex)
         {
-            _wasMaximizedBeforeFullscreen = AppWindow.Presenter is OverlappedPresenter op && op.State == OverlappedPresenterState.Maximized;
-            AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
+            App.LogError("ToggleFullscreen", ex);
         }
 
         bool isFull = AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
@@ -246,12 +532,17 @@ public sealed partial class MainWindow : Window
         {
             try
             {
+                if (_disposed) return;
                 if (ExplorerWebView?.CoreWebView2 is { } core)
                 {
                     core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low;
                     if (core.Profile is { } profile)
                     {
                         await profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.DiskCache);
+                    }
+                    if (!_disposed && !_isMinimized)
+                    {
+                        core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal;
                     }
                 }
             }
@@ -270,11 +561,84 @@ public sealed partial class MainWindow : Window
         await tcs.Task.ConfigureAwait(false);
     }
 
+    private static bool IsSafeLocalMediaPath(string? rawPath, out string fullPath, out string ext)
+    {
+        fullPath = string.Empty;
+        ext = string.Empty;
+        if (string.IsNullOrWhiteSpace(rawPath) || rawPath.Contains('\0')) return false;
+        // Block UNC paths and device paths (prevents SMB NTLM leaks)
+        if (rawPath.StartsWith(@"\\", StringComparison.Ordinal) || rawPath.StartsWith("//", StringComparison.Ordinal)) return false;
+
+        try
+        {
+            fullPath = Path.GetFullPath(rawPath);
+        }
+        catch
+        {
+            return false;
+        }
+
+        if (fullPath.StartsWith(@"\\", StringComparison.Ordinal)) return false;
+        ext = Path.GetExtension(fullPath).ToLowerInvariant();
+        if (!AllowedLocalMediaExtensions.Contains(ext)) return false;
+
+        // Explicitly block Hydrogen app profile / DB directory
+        string hydrogenDataDir = Path.TrimEndingDirectorySeparator(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Hydrogen"));
+        if (fullPath.StartsWith(hydrogenDataDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return File.Exists(fullPath);
+    }
+
+    private static bool IsCloudOnlyPlaceholder(string fullPath)
+    {
+        try
+        {
+            int attrs = (int)File.GetAttributes(fullPath);
+            const int FileAttributeOffline = 0x00001000;
+            const int FileAttributeRecallOnOpen = 0x00040000;
+            const int FileAttributeRecallOnDataAccess = 0x00400000;
+            const int mask = FileAttributeOffline | FileAttributeRecallOnOpen | FileAttributeRecallOnDataAccess;
+            return (attrs & mask) != 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void TrySetWebResourceResponse(
+        CoreWebView2 sender,
+        CoreWebView2WebResourceRequestedEventArgs args,
+        IRandomAccessStream? stream,
+        int status,
+        string reason,
+        string headers)
+    {
+        try
+        {
+            args.Response = sender.Environment.CreateWebResourceResponse(stream, status, reason, headers);
+        }
+        catch
+        {
+            stream?.Dispose();
+        }
+    }
+
     private void OnLocalImageRequested(CoreWebView2 sender, CoreWebView2WebResourceRequestedEventArgs args)
     {
         try
         {
             var uri = new Uri(args.Request.Uri);
+            if (!uri.Host.Equals(LocalImgHost, StringComparison.OrdinalIgnoreCase))
+            {
+                TrySetWebResourceResponse(sender, args, null, 403, "Forbidden", "X-Content-Type-Options: nosniff");
+                return;
+            }
+
             string query = uri.Query.TrimStart('?');
             string? filePath = null;
             bool isThumb = false;
@@ -288,7 +652,9 @@ public sealed partial class MainWindow : Window
                 var kv = part.Split('=', 2);
                 if (kv.Length != 2) continue;
                 var key = kv[0];
-                var val = Uri.UnescapeDataString(kv[1]);
+                string val;
+                try { val = Uri.UnescapeDataString(kv[1]); }
+                catch { continue; }
                 if (key == "path") filePath = val;
                 else if (key == "thumb") isThumb = val == "1" || val.Equals("true", StringComparison.OrdinalIgnoreCase);
                 else if (key == "shellthumb") isShellThumb = val == "1" || val.Equals("true", StringComparison.OrdinalIgnoreCase);
@@ -297,335 +663,390 @@ public sealed partial class MainWindow : Window
                 else if (key == "v") version = val;
             }
 
-            if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+            if (!IsSafeLocalMediaPath(filePath, out string safePath, out string ext))
             {
-                args.Response = sender.Environment.CreateWebResourceResponse(null, 404, "Not Found", "");
+                TrySetWebResourceResponse(sender, args, null, 404, "Not Found", "X-Content-Type-Options: nosniff");
                 return;
             }
 
-            string ext = Path.GetExtension(filePath).ToLowerInvariant();
+            if (IsCloudOnlyPlaceholder(safePath))
+            {
+                TrySetWebResourceResponse(sender, args, null, 404, "Cloud Placeholder", "X-Content-Type-Options: nosniff");
+                return;
+            }
+
             if (pdfPage.HasValue && ext == ".pdf")
             {
-                string cacheKey = $"pdf|{filePath}|{version}|{pdfPage.Value}|{maxWidth}";
+                string cacheKey = $"pdf|{safePath}|{version}|{pdfPage.Value}|{maxWidth}";
                 if (_thumbnails.TryGetEncodedThumbnail(cacheKey, out var cachedBytes))
                 {
                     var ms = new MemoryStream(cachedBytes, writable: false);
-                    args.Response = sender.Environment.CreateWebResourceResponse(
-                        ms.AsRandomAccessStream(),
-                        200,
-                        "OK",
-                        "Content-Type: image/jpeg\r\nCache-Control: private, max-age=3600");
+                    TrySetWebResourceResponse(
+                        sender, args, ms.AsRandomAccessStream(), 200, "OK",
+                        "Content-Type: image/jpeg\r\nX-Content-Type-Options: nosniff\r\nCache-Control: private, max-age=3600");
                     return;
                 }
 
                 var deferral = args.GetDeferral();
-                string capturedPath = filePath;
                 int capturedPage = pdfPage.Value;
                 int capturedWidth = maxWidth;
                 _ = Task.Run(async () =>
                 {
-                    byte[]? pdfBytes = await RenderPdfPageJpegAsync(capturedPath, capturedPage, capturedWidth).ConfigureAwait(false);
+                    byte[]? pdfBytes = await RenderPdfPageJpegAsync(safePath, capturedPage, capturedWidth).ConfigureAwait(false);
                     if (pdfBytes is { Length: > 0 })
                     {
                         _thumbnails.StoreEncodedThumbnail(cacheKey, pdfBytes);
                     }
 
-                    DispatcherQueue.TryEnqueue(() =>
+                    bool queued = DispatcherQueue.TryEnqueue(() =>
                     {
                         try
                         {
-                            if (_disposed) return;
-                            if (pdfBytes is { Length: > 0 })
+                            if (!_disposed && pdfBytes is { Length: > 0 })
                             {
                                 var ms = new MemoryStream(pdfBytes, writable: false);
-                                args.Response = sender.Environment.CreateWebResourceResponse(
-                                    ms.AsRandomAccessStream(),
-                                    200,
-                                    "OK",
-                                    "Content-Type: image/jpeg\r\nCache-Control: private, max-age=3600");
+                                TrySetWebResourceResponse(
+                                    sender, args, ms.AsRandomAccessStream(), 200, "OK",
+                                    "Content-Type: image/jpeg\r\nX-Content-Type-Options: nosniff\r\nCache-Control: private, max-age=3600");
                             }
-                            else
+                            else if (!_disposed)
                             {
-                                args.Response = sender.Environment.CreateWebResourceResponse(null, 404, "Not Found", "");
+                                TrySetWebResourceResponse(sender, args, null, 404, "Not Found", "X-Content-Type-Options: nosniff");
                             }
-                        }
-                        catch
-                        {
-                            args.Response = sender.Environment.CreateWebResourceResponse(null, 500, "Error", "");
                         }
                         finally
                         {
                             deferral.Complete();
                         }
                     });
+                    if (!queued) deferral.Complete();
                 });
                 return;
             }
 
             if (isShellThumb)
             {
-                string cacheKey = $"shell|{filePath}|{version}|{maxWidth}";
+                string cacheKey = $"shell|{safePath}|{version}|{maxWidth}";
                 if (_thumbnails.TryGetEncodedThumbnail(cacheKey, out var cachedBytes))
                 {
                     var ms = new MemoryStream(cachedBytes, writable: false);
-                    args.Response = sender.Environment.CreateWebResourceResponse(
-                        ms.AsRandomAccessStream(),
-                        200,
-                        "OK",
-                        "Content-Type: image/png\r\nCache-Control: private, max-age=3600");
+                    TrySetWebResourceResponse(
+                        sender, args, ms.AsRandomAccessStream(), 200, "OK",
+                        "Content-Type: image/png\r\nX-Content-Type-Options: nosniff\r\nCache-Control: private, max-age=3600");
                     return;
                 }
 
                 var deferral = args.GetDeferral();
-                string capturedPath = filePath;
                 int capturedWidth = Math.Min(256, maxWidth);
                 _ = Task.Run(async () =>
                 {
-                    byte[]? pngBytes = await RenderShellThumbnailPngAsync(capturedPath, capturedWidth).ConfigureAwait(false);
+                    byte[]? pngBytes = await RenderShellThumbnailPngAsync(safePath, capturedWidth).ConfigureAwait(false);
                     if (pngBytes is { Length: > 0 })
                     {
                         _thumbnails.StoreEncodedThumbnail(cacheKey, pngBytes);
                     }
 
-                    DispatcherQueue.TryEnqueue(() =>
+                    bool queued = DispatcherQueue.TryEnqueue(() =>
                     {
                         try
                         {
-                            if (_disposed) return;
-                            if (pngBytes is { Length: > 0 })
+                            if (!_disposed && pngBytes is { Length: > 0 })
                             {
                                 var ms = new MemoryStream(pngBytes, writable: false);
-                                args.Response = sender.Environment.CreateWebResourceResponse(
-                                    ms.AsRandomAccessStream(),
-                                    200,
-                                    "OK",
-                                    "Content-Type: image/png\r\nCache-Control: private, max-age=3600");
+                                TrySetWebResourceResponse(
+                                    sender, args, ms.AsRandomAccessStream(), 200, "OK",
+                                    "Content-Type: image/png\r\nX-Content-Type-Options: nosniff\r\nCache-Control: private, max-age=3600");
                             }
-                            else
+                            else if (!_disposed)
                             {
-                                args.Response = sender.Environment.CreateWebResourceResponse(null, 404, "Not Found", "");
+                                TrySetWebResourceResponse(sender, args, null, 404, "Not Found", "X-Content-Type-Options: nosniff");
                             }
-                        }
-                        catch
-                        {
-                            args.Response = sender.Environment.CreateWebResourceResponse(null, 500, "Error", "");
                         }
                         finally
                         {
                             deferral.Complete();
                         }
                     });
+                    if (!queued) deferral.Complete();
                 });
                 return;
             }
 
             if (isThumb && ext is not ".svg" and not ".ico")
             {
-                string cacheKey = $"{filePath}|{version}|{maxWidth}";
+                string cacheKey = $"{safePath}|{version}|{maxWidth}";
                 if (_thumbnails.TryGetEncodedThumbnail(cacheKey, out var cachedBytes))
                 {
                     var ms = new MemoryStream(cachedBytes, writable: false);
-                    args.Response = sender.Environment.CreateWebResourceResponse(
-                        ms.AsRandomAccessStream(),
-                        200,
-                        "OK",
-                        "Content-Type: image/jpeg\r\nCache-Control: private, max-age=3600");
+                    TrySetWebResourceResponse(
+                        sender, args, ms.AsRandomAccessStream(), 200, "OK",
+                        "Content-Type: image/jpeg\r\nX-Content-Type-Options: nosniff\r\nCache-Control: private, max-age=3600");
                     return;
                 }
 
                 var deferral = args.GetDeferral();
-                string capturedPath = filePath;
                 int capturedWidth = maxWidth;
                 _ = Task.Run(async () =>
                 {
-                    byte[]? thumbBytes = await CreateDownscaledJpegAsync(capturedPath, capturedWidth).ConfigureAwait(false);
+                    byte[]? thumbBytes = await CreateDownscaledJpegAsync(safePath, capturedWidth).ConfigureAwait(false);
                     if (thumbBytes is { Length: > 0 })
                     {
                         _thumbnails.StoreEncodedThumbnail(cacheKey, thumbBytes);
                     }
 
-                    DispatcherQueue.TryEnqueue(() =>
+                    bool queued = DispatcherQueue.TryEnqueue(() =>
                     {
                         try
                         {
-                            if (_disposed)
-                            {
-                                return;
-                            }
-                            if (thumbBytes is { Length: > 0 })
+                            if (!_disposed && thumbBytes is { Length: > 0 })
                             {
                                 var ms = new MemoryStream(thumbBytes, writable: false);
-                                args.Response = sender.Environment.CreateWebResourceResponse(
-                                    ms.AsRandomAccessStream(),
-                                    200,
-                                    "OK",
-                                    "Content-Type: image/jpeg\r\nCache-Control: private, max-age=3600");
+                                TrySetWebResourceResponse(
+                                    sender, args, ms.AsRandomAccessStream(), 200, "OK",
+                                    "Content-Type: image/jpeg\r\nX-Content-Type-Options: nosniff\r\nCache-Control: private, max-age=3600");
                             }
-                            else
+                            else if (!_disposed)
                             {
-                                ServeRawFile(sender, args, capturedPath, ext);
+                                ServeRawFile(sender, args, safePath, ext);
                             }
-                        }
-                        catch
-                        {
-                            args.Response = sender.Environment.CreateWebResourceResponse(null, 500, "Error", "");
                         }
                         finally
                         {
                             deferral.Complete();
                         }
                     });
+                    if (!queued) deferral.Complete();
                 });
                 return;
             }
 
-            ServeRawFile(sender, args, filePath, ext);
+            // Offload Range reads & file opens onto thread pool so UI thread never stalls
+            string? rangeHeader = null;
+            try
+            {
+                if (args.Request.Headers.Contains("Range"))
+                {
+                    rangeHeader = args.Request.Headers.GetHeader("Range");
+                }
+            }
+            catch { }
+
+            if (!string.IsNullOrWhiteSpace(rangeHeader))
+            {
+                var rawDef = args.GetDeferral();
+                _ = Task.Run(() =>
+                {
+                    var prepared = PrepareRangeResponse(safePath, ext, rangeHeader);
+                    bool queued = DispatcherQueue.TryEnqueue(() =>
+                    {
+                        try
+                        {
+                            if (!_disposed)
+                            {
+                                TrySetWebResourceResponse(sender, args, prepared.Stream, prepared.Status, prepared.Reason, prepared.Headers);
+                            }
+                            else
+                            {
+                                prepared.Stream?.Dispose();
+                            }
+                        }
+                        finally
+                        {
+                            rawDef.Complete();
+                        }
+                    });
+                    if (!queued)
+                    {
+                        prepared.Stream?.Dispose();
+                        rawDef.Complete();
+                    }
+                });
+                return;
+            }
+
+            ServeRawFile(sender, args, safePath, ext);
         }
         catch
         {
-            args.Response = sender.Environment.CreateWebResourceResponse(null, 500, "Error", "");
+            TrySetWebResourceResponse(sender, args, null, 500, "Error", "X-Content-Type-Options: nosniff");
+        }
+    }
+
+    private static string GetMimeType(string ext) => ext switch
+    {
+        ".png" => "image/png",
+        ".jpg" or ".jpeg" => "image/jpeg",
+        ".webp" => "image/webp",
+        ".gif" => "image/gif",
+        ".bmp" => "image/bmp",
+        ".svg" => "image/svg+xml",
+        ".ico" => "image/x-icon",
+        ".tif" or ".tiff" => "image/tiff",
+        ".avif" => "image/avif",
+        ".pdf" => "application/pdf",
+        ".mp4" or ".m4v" => "video/mp4",
+        ".webm" => "video/webm",
+        ".mov" => "video/quicktime",
+        ".mkv" => "video/x-matroska",
+        ".avi" => "video/x-msvideo",
+        ".wmv" => "video/x-ms-wmv",
+        ".mp3" => "audio/mpeg",
+        ".wav" => "audio/wav",
+        ".ogg" => "audio/ogg",
+        ".m4a" or ".aac" => "audio/mp4",
+        ".flac" => "audio/flac",
+        _ => "application/octet-stream"
+    };
+
+    private static string BuildSecurityHeaders(string ext)
+    {
+        if (ext == ".svg")
+        {
+            return "X-Content-Type-Options: nosniff\r\nContent-Security-Policy: sandbox\r\nContent-Disposition: attachment";
+        }
+        return "X-Content-Type-Options: nosniff";
+    }
+
+    private static (IRandomAccessStream? Stream, int Status, string Reason, string Headers) PrepareRangeResponse(
+        string filePath, string ext, string rangeHeader)
+    {
+        string mime = GetMimeType(ext);
+        string secHeaders = BuildSecurityHeaders(ext);
+
+        if (!File.Exists(filePath))
+        {
+            return (null, 404, "Not Found", secHeaders);
+        }
+
+        long totalLen;
+        try { totalLen = new FileInfo(filePath).Length; }
+        catch { return (null, 404, "Not Found", secHeaders); }
+
+        if (!rangeHeader.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase) || totalLen <= 0)
+        {
+            return (null, 416, "Range Not Satisfiable", $"Content-Range: bytes */{totalLen}\r\nAccept-Ranges: bytes\r\n{secHeaders}");
+        }
+
+        var spec = rangeHeader["bytes=".Length..].Split(',')[0].Trim();
+        var parts = spec.Split('-', 2);
+        const long MaxChunkBytes = 2L * 1024 * 1024;
+        long start;
+        long end;
+
+        if (parts.Length != 2)
+        {
+            return (null, 416, "Range Not Satisfiable", $"Content-Range: bytes */{totalLen}\r\nAccept-Ranges: bytes\r\n{secHeaders}");
+        }
+
+        if (string.IsNullOrWhiteSpace(parts[0]))
+        {
+            if (!long.TryParse(parts[1], out long suffixLen) || suffixLen <= 0)
+            {
+                return (null, 416, "Range Not Satisfiable", $"Content-Range: bytes */{totalLen}\r\nAccept-Ranges: bytes\r\n{secHeaders}");
+            }
+            long take = Math.Min(suffixLen, Math.Min(totalLen, MaxChunkBytes));
+            start = totalLen - take;
+            end = totalLen - 1;
+        }
+        else if (long.TryParse(parts[0], out long parsedStart) && parsedStart >= 0 && parsedStart < totalLen)
+        {
+            start = parsedStart;
+            if (string.IsNullOrWhiteSpace(parts[1]))
+            {
+                end = Math.Min(totalLen - 1, start + MaxChunkBytes - 1);
+            }
+            else if (long.TryParse(parts[1], out long parsedEnd) && parsedEnd >= parsedStart)
+            {
+                end = Math.Min(parsedEnd, Math.Min(totalLen - 1, start + MaxChunkBytes - 1));
+            }
+            else
+            {
+                return (null, 416, "Range Not Satisfiable", $"Content-Range: bytes */{totalLen}\r\nAccept-Ranges: bytes\r\n{secHeaders}");
+            }
+        }
+        else
+        {
+            return (null, 416, "Range Not Satisfiable", $"Content-Range: bytes */{totalLen}\r\nAccept-Ranges: bytes\r\n{secHeaders}");
+        }
+
+        int chunkLen = (int)(end - start + 1);
+        byte[] rented = ArrayPool<byte>.Shared.Rent(chunkLen);
+        try
+        {
+            int read = 0;
+            using (var rfs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                rfs.Seek(start, SeekOrigin.Begin);
+                while (read < chunkLen)
+                {
+                    int n = rfs.Read(rented, read, chunkLen - read);
+                    if (n <= 0) break;
+                    read += n;
+                }
+            }
+
+            if (read == 0)
+            {
+                return (null, 416, "Range Not Satisfiable", $"Content-Range: bytes */{totalLen}\r\nAccept-Ranges: bytes\r\n{secHeaders}");
+            }
+
+            byte[] outBuf = new byte[read];
+            System.Buffer.BlockCopy(rented, 0, outBuf, 0, read);
+            end = start + read - 1;
+
+            var ms = new MemoryStream(outBuf, writable: false);
+            return (
+                ms.AsRandomAccessStream(),
+                206,
+                "Partial Content",
+                $"Content-Type: {mime}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{end}/{totalLen}\r\nContent-Length: {read}\r\nCache-Control: no-store\r\n{secHeaders}");
+        }
+        catch
+        {
+            return (null, 404, "Not Found", secHeaders);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
         }
     }
 
     private static void ServeRawFile(CoreWebView2 sender, CoreWebView2WebResourceRequestedEventArgs args, string filePath, string ext)
     {
-        string mime = ext switch
-        {
-            ".png" => "image/png",
-            ".jpg" or ".jpeg" => "image/jpeg",
-            ".webp" => "image/webp",
-            ".gif" => "image/gif",
-            ".bmp" => "image/bmp",
-            ".svg" => "image/svg+xml",
-            ".ico" => "image/x-icon",
-            ".tif" or ".tiff" => "image/tiff",
-            ".avif" => "image/avif",
-            ".pdf" => "application/pdf",
-            ".mp4" or ".m4v" => "video/mp4",
-            ".webm" => "video/webm",
-            ".mov" => "video/quicktime",
-            ".mkv" => "video/x-matroska",
-            ".avi" => "video/x-msvideo",
-            ".wmv" => "video/x-ms-wmv",
-            ".mp3" => "audio/mpeg",
-            ".wav" => "audio/wav",
-            ".ogg" => "audio/ogg",
-            ".m4a" or ".aac" => "audio/mp4",
-            ".flac" => "audio/flac",
-            _ => "application/octet-stream"
-        };
+        string mime = GetMimeType(ext);
+        string secHeaders = BuildSecurityHeaders(ext);
 
-        var fi = new FileInfo(filePath);
-        long totalLen = fi.Length;
-        string? rangeHeader = null;
+        FileStream? fs = null;
         try
         {
-            if (args.Request.Headers.Contains("Range"))
-            {
-                rangeHeader = args.Request.Headers.GetHeader("Range");
-            }
-        }
-        catch { }
-
-        if (!string.IsNullOrWhiteSpace(rangeHeader) && rangeHeader.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase) && totalLen > 0)
-        {
-            var spec = rangeHeader["bytes=".Length..].Split(',')[0].Trim();
-            var parts = spec.Split('-', 2);
-            const long MaxChunkBytes = 1L * 1024 * 1024;
-            long start = 0;
-            long end = Math.Min(totalLen - 1, MaxChunkBytes - 1);
-            bool validRange = true;
-
-            if (parts.Length == 2 && string.IsNullOrWhiteSpace(parts[0]) && long.TryParse(parts[1], out long suffixLen))
-            {
-                if (suffixLen <= 0)
-                {
-                    validRange = false;
-                }
-                else
-                {
-                    long take = Math.Min(suffixLen, Math.Min(totalLen, MaxChunkBytes));
-                    start = totalLen - take;
-                    end = totalLen - 1;
-                }
-            }
-            else if (long.TryParse(parts[0], out long parsedStart))
-            {
-                if (parsedStart < 0 || parsedStart >= totalLen)
-                {
-                    validRange = false;
-                }
-                else
-                {
-                    start = parsedStart;
-                    end = Math.Min(totalLen - 1, start + MaxChunkBytes - 1);
-                    if (parts.Length == 2 && long.TryParse(parts[1], out long parsedEnd))
-                    {
-                        end = Math.Clamp(parsedEnd, start, Math.Min(totalLen - 1, start + MaxChunkBytes - 1));
-                    }
-                }
-            }
-
-            if (!validRange)
-            {
-                args.Response = sender.Environment.CreateWebResourceResponse(
-                    null,
-                    416,
-                    "Range Not Satisfiable",
-                    $"Content-Range: bytes */{totalLen}\r\nAccept-Ranges: bytes");
-                return;
-            }
-
-            int chunkLen = (int)(end - start + 1);
-            byte[] buf = new byte[chunkLen];
-            using (var rfs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-            {
-                rfs.Seek(start, SeekOrigin.Begin);
-                int read = 0;
-                while (read < chunkLen)
-                {
-                    int n = rfs.Read(buf, read, chunkLen - read);
-                    if (n <= 0) break;
-                    read += n;
-                }
-                if (read == 0)
-                {
-                    args.Response = sender.Environment.CreateWebResourceResponse(
-                        null,
-                        416,
-                        "Range Not Satisfiable",
-                        $"Content-Range: bytes */{totalLen}\r\nAccept-Ranges: bytes");
-                    return;
-                }
-                if (read < chunkLen)
-                {
-                    Array.Resize(ref buf, read);
-                    end = start + read - 1;
-                }
-            }
-
-            var ms = new MemoryStream(buf, writable: false);
+            var fi = new FileInfo(filePath);
+            long totalLen = fi.Length;
+            fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var ras = fs.AsRandomAccessStream();
+            fs = null; // Ownership transferred to response stream
             args.Response = sender.Environment.CreateWebResourceResponse(
-                ms.AsRandomAccessStream(),
-                206,
-                "Partial Content",
-                $"Content-Type: {mime}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{end}/{totalLen}\r\nContent-Length: {buf.Length}\r\nCache-Control: no-store");
-            return;
+                ras,
+                200,
+                "OK",
+                $"Content-Type: {mime}\r\nAccept-Ranges: bytes\r\nContent-Length: {totalLen}\r\nCache-Control: no-store\r\n{secHeaders}");
         }
-
-        var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        args.Response = sender.Environment.CreateWebResourceResponse(
-            fs.AsRandomAccessStream(),
-            200,
-            "OK",
-            $"Content-Type: {mime}\r\nAccept-Ranges: bytes\r\nContent-Length: {totalLen}\r\nCache-Control: no-store");
+        catch
+        {
+            fs?.Dispose();
+            TrySetWebResourceResponse(sender, args, null, 404, "Not Found", secHeaders);
+        }
     }
 
     private async Task<byte[]?> RenderPdfPageJpegAsync(string filePath, int pageIndex, int maxWidth)
     {
-        await _thumbSemaphore.WaitAsync().ConfigureAwait(false);
+        bool acquired = false;
         try
         {
+            if (_disposed) return null;
+            await _thumbSemaphore.WaitAsync().ConfigureAwait(false);
+            acquired = true;
+            if (_disposed) return null;
+
             using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             using var ras = fs.AsRandomAccessStream();
             var doc = await PdfDocument.LoadFromStreamAsync(ras);
@@ -635,7 +1056,7 @@ public sealed partial class MainWindow : Window
             using var outStream = new InMemoryRandomAccessStream();
             uint targetW = (uint)Math.Clamp(maxWidth, 120, 1400);
             double aspect = page.Size.Width > 0 ? page.Size.Height / page.Size.Width : 1.414;
-            uint targetH = (uint)Math.Max(120, Math.Round(targetW * aspect));
+            uint targetH = (uint)Math.Clamp(Math.Round(targetW * aspect), 120, 3200);
             var opts = new PdfPageRenderOptions
             {
                 DestinationWidth = targetW,
@@ -645,8 +1066,8 @@ public sealed partial class MainWindow : Window
             };
             await page.RenderToStreamAsync(outStream, opts);
 
+            if (outStream.Size == 0 || outStream.Size > 25_000_000) return null;
             int len = (int)outStream.Size;
-            if (len <= 0) return null;
             byte[] bytes = new byte[len];
             outStream.Seek(0);
             await outStream.ReadAsync(bytes.AsBuffer(), (uint)len, InputStreamOptions.None);
@@ -658,15 +1079,23 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
-            _thumbSemaphore.Release();
+            if (acquired)
+            {
+                try { _thumbSemaphore.Release(); } catch (ObjectDisposedException) { }
+            }
         }
     }
 
     private async Task<byte[]?> RenderShellThumbnailPngAsync(string filePath, int maxDim)
     {
-        await _thumbSemaphore.WaitAsync().ConfigureAwait(false);
+        bool acquired = false;
         try
         {
+            if (_disposed) return null;
+            await _thumbSemaphore.WaitAsync().ConfigureAwait(false);
+            acquired = true;
+            if (_disposed) return null;
+
             using var lease = await _thumbnails.GetThumbnailAsync(filePath, maxDim).ConfigureAwait(false);
             if (lease is null) return null;
             if (lease.Width <= 0 || lease.Height <= 0 || lease.Pixels.Length <= 0) return null;
@@ -684,8 +1113,8 @@ public sealed partial class MainWindow : Window
                 pixels);
             await encoder.FlushAsync();
 
+            if (outStream.Size == 0 || outStream.Size > 10_000_000) return null;
             int len = (int)outStream.Size;
-            if (len <= 0) return null;
             byte[] pngBytes = new byte[len];
             outStream.Seek(0);
             await outStream.ReadAsync(pngBytes.AsBuffer(), (uint)len, InputStreamOptions.None);
@@ -697,15 +1126,23 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
-            _thumbSemaphore.Release();
+            if (acquired)
+            {
+                try { _thumbSemaphore.Release(); } catch (ObjectDisposedException) { }
+            }
         }
     }
 
     private async Task<byte[]?> CreateDownscaledJpegAsync(string filePath, int maxDim)
     {
-        await _thumbSemaphore.WaitAsync().ConfigureAwait(false);
+        bool acquired = false;
         try
         {
+            if (_disposed) return null;
+            await _thumbSemaphore.WaitAsync().ConfigureAwait(false);
+            acquired = true;
+            if (_disposed) return null;
+
             using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             using var ras = fs.AsRandomAccessStream();
             var decoder = await BitmapDecoder.CreateAsync(ras);
@@ -749,6 +1186,7 @@ public sealed partial class MainWindow : Window
                 pixels);
             await encoder.FlushAsync();
 
+            if (outStream.Size == 0 || outStream.Size > 15_000_000) return null;
             int len = (int)outStream.Size;
             byte[] jpegBytes = new byte[len];
             outStream.Seek(0);
@@ -761,13 +1199,16 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
-            _thumbSemaphore.Release();
+            if (acquired)
+            {
+                try { _thumbSemaphore.Release(); } catch (ObjectDisposedException) { }
+            }
         }
     }
 
     private void OnMemoryUpdated(object? sender, MemoryStats stats)
     {
-        if (_disposed || !_webReady || _settings.UltraFastMode) return;
+        if (_disposed || !_webReady || _isMinimized || _settings.UltraFastMode) return;
         PostEvent("ramUpdate", _bridge.FormatMemoryStats(stats));
     }
 
@@ -806,10 +1247,29 @@ public sealed partial class MainWindow : Window
         }
         try
         {
-            using var proc = System.Diagnostics.Process.GetProcessById((int)_webViewBrowserPid);
-            _lastWebViewFootprintBytes = proc.WorkingSet64;
+            long total = 0;
+            using (var proc = Process.GetProcessById((int)_webViewBrowserPid))
+            {
+                total += proc.WorkingSet64;
+            }
+            // Include child WebView2 renderer/GPU/utility processes belonging to our profile PID
+            foreach (var p in Process.GetProcessesByName("msedgewebview2"))
+            {
+                try
+                {
+                    if (p.Id == (int)_webViewBrowserPid) continue;
+                    // Lightweight check: count processes launched after/with matching session is best-effort
+                    if (p.SessionId == Process.GetCurrentProcess().SessionId && p.MainWindowTitle.Contains("Hydrogen", StringComparison.OrdinalIgnoreCase))
+                    {
+                        total += p.WorkingSet64;
+                    }
+                }
+                catch { }
+                finally { p.Dispose(); }
+            }
+            _lastWebViewFootprintBytes = total;
             _lastWebViewSampleUtc = now;
-            return _lastWebViewFootprintBytes;
+            return total;
         }
         catch
         {
@@ -823,7 +1283,15 @@ public sealed partial class MainWindow : Window
         PostEvent("watcherOrganized", _bridge.FormatHistoryEntry(entry));
         if (!_settings.UltraFastMode)
         {
-            _ = Task.Run(() => _spotlight.RebuildIndexAsync());
+            lock (_spotlightDebounceLock)
+            {
+                _spotlightDebounceTimer ??= new Timer(_ =>
+                {
+                    if (_disposed || _settings.UltraFastMode) return;
+                    _ = Task.Run(() => _spotlight.RebuildIndexAsync());
+                }, null, Timeout.Infinite, Timeout.Infinite);
+                _spotlightDebounceTimer.Change(3000, Timeout.Infinite);
+            }
         }
     }
 
@@ -832,6 +1300,7 @@ public sealed partial class MainWindow : Window
         if (sender.Presenter is OverlappedPresenter overlapped)
         {
             bool minimized = overlapped.State == OverlappedPresenterState.Minimized;
+            _isMinimized = minimized;
             _ramGovernor.SetMinimized(minimized);
             SetWebViewMemoryTarget(minimized);
             if (args.DidSizeChange || args.DidPresenterChange)
@@ -855,8 +1324,14 @@ public sealed partial class MainWindow : Window
 
     internal void RevealFolderFromHost(string path)
     {
-        if (_disposed || !_webReady || string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) return;
-        PostEvent("revealFolder", new { path });
+        if (_disposed || string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) return;
+        string full = Path.GetFullPath(path);
+        if (!_webReady)
+        {
+            _pendingRevealFolder = full;
+            return;
+        }
+        PostEvent("revealFolder", new { path = full });
     }
 
     internal void BringWindowToFrontFromHost()
@@ -916,12 +1391,25 @@ public sealed partial class MainWindow : Window
 
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
+        if (Interlocked.Exchange(ref _disposedFlag, 1) != 0) return;
         _disposed = true;
+        _webReady = false;
+
         _ramGovernor.MemoryUpdated -= OnMemoryUpdated;
         _ramGovernor.SetExtraFootprintProvider(null);
         _autoWatch.FileOrganized -= OnAutoWatchFileOrganized;
+        _activeFolderWatcher.FolderChanged -= OnActiveFolderChanged;
+        _activeFolderWatcher.Dispose();
+        lock (_spotlightDebounceLock)
+        {
+            _spotlightDebounceTimer?.Dispose();
+            _spotlightDebounceTimer = null;
+        }
         try { AppWindow.Changed -= OnAppWindowChanged; } catch { }
-        _thumbSemaphore.Dispose();
+        _bridge.Dispose();
+
+        // Intentionally do not dispose _thumbSemaphore synchronously while unawaited Task.Run
+        // thumbnail workers may still exit their finally block (GC handles SemaphoreSlim with no wait handles safely).
 
         try
         {
@@ -930,6 +1418,12 @@ public sealed partial class MainWindow : Window
                 ExplorerWebView.CoreWebView2.WebResourceRequested -= OnLocalImageRequested;
                 ExplorerWebView.CoreWebView2.WebMessageReceived -= OnWebMessageReceived;
                 ExplorerWebView.CoreWebView2.NavigationCompleted -= OnNavigationCompleted;
+                ExplorerWebView.CoreWebView2.NavigationStarting -= OnNavigationStarting;
+                ExplorerWebView.CoreWebView2.FrameNavigationStarting -= OnNavigationStarting;
+                ExplorerWebView.CoreWebView2.NewWindowRequested -= OnNewWindowRequested;
+                ExplorerWebView.CoreWebView2.PermissionRequested -= OnPermissionRequested;
+                ExplorerWebView.CoreWebView2.DownloadStarting -= OnDownloadStarting;
+                ExplorerWebView.CoreWebView2.ProcessFailed -= OnWebViewProcessFailed;
             }
             ExplorerWebView.Close();
         }

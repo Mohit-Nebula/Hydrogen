@@ -301,17 +301,84 @@ public sealed class FileSystemService
         return candidate;
     }
 
-    public string RenameItem(string currentPath, string newName)
+    private static readonly HashSet<string> ReservedWindowsNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        if (string.IsNullOrWhiteSpace(newName))
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+
+    public static bool IsSafeSingleName(string? name, out string trimmed)
+    {
+        trimmed = (name ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(trimmed) || trimmed is "." or "..") return false;
+        if (trimmed.EndsWith('.') || trimmed.EndsWith(' ')) return false;
+        if (trimmed.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return false;
+        if (trimmed.Contains(Path.DirectorySeparatorChar) || trimmed.Contains(Path.AltDirectorySeparatorChar)) return false;
+        string stem = Path.GetFileNameWithoutExtension(trimmed);
+        if (ReservedWindowsNames.Contains(trimmed) || ReservedWindowsNames.Contains(stem)) return false;
+        return true;
+    }
+
+    public static bool IsProtectedSystemPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || path.Contains('\0')) return true;
+        string full;
+        try
         {
-            throw new ArgumentException("Name cannot be empty.", nameof(newName));
+            full = Path.GetFullPath(path);
+        }
+        catch
+        {
+            return true;
         }
 
-        var trimmed = newName.Trim();
-        if (trimmed.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        string? root = Path.GetPathRoot(full);
+        if (string.IsNullOrWhiteSpace(root)) return true;
+        if (string.Equals(Path.TrimEndingDirectorySeparator(full), Path.TrimEndingDirectorySeparator(root), StringComparison.OrdinalIgnoreCase))
         {
-            throw new ArgumentException("Name contains invalid characters.", nameof(newName));
+            return true; // Drive root like C:\
+        }
+
+        string norm = Path.TrimEndingDirectorySeparator(full);
+        string[] exactProtected =
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Hydrogen"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Hydrogen", "hydrogen.db"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Hydrogen", "hydrogen.db.v2.bak")
+        };
+
+        foreach (var p in exactProtected)
+        {
+            if (string.IsNullOrWhiteSpace(p)) continue;
+            if (string.Equals(norm, Path.TrimEndingDirectorySeparator(p), StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        if (!string.IsNullOrWhiteSpace(winDir) &&
+            norm.StartsWith(Path.TrimEndingDirectorySeparator(winDir) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    public string RenameItem(string currentPath, string newName)
+    {
+        if (!IsSafeSingleName(newName, out var trimmed))
+        {
+            throw new ArgumentException("Name is empty, reserved, or contains invalid characters.", nameof(newName));
         }
 
         var parent = Path.GetDirectoryName(currentPath)
@@ -348,16 +415,19 @@ public sealed class FileSystemService
 
     public bool DeleteToRecycleBin(string path)
     {
-        if (string.IsNullOrWhiteSpace(path))
+        if (string.IsNullOrWhiteSpace(path) || path.Contains('\0') || IsProtectedSystemPath(path))
         {
             return false;
         }
+
+        string fullPath;
+        try { fullPath = Path.GetFullPath(path); } catch { return false; }
 
         var fileOp = new NativeMethods.SHFILEOPSTRUCT
         {
             hwnd = IntPtr.Zero,
             wFunc = NativeMethods.FO_DELETE,
-            pFrom = path + "\0\0",
+            pFrom = fullPath + "\0\0",
             pTo = null,
             fFlags = NativeMethods.FOF_ALLOWUNDO | NativeMethods.FOF_NOCONFIRMATION | NativeMethods.FOF_NOERRORUI | NativeMethods.FOF_SILENT,
             fAnyOperationsAborted = false,
@@ -371,7 +441,7 @@ public sealed class FileSystemService
 
     public bool DeletePermanently(string path)
     {
-        if (string.IsNullOrWhiteSpace(path))
+        if (string.IsNullOrWhiteSpace(path) || path.Contains('\0') || IsProtectedSystemPath(path))
         {
             return false;
         }
@@ -418,20 +488,23 @@ public sealed class FileSystemService
             dynamic? shell = Activator.CreateInstance(shellType);
             if (shell is null) return list;
 
+            dynamic? rb = null;
+            dynamic? items = null;
             try
             {
-                dynamic? rb = shell.NameSpace(10);
+                rb = shell.NameSpace(10);
                 if (rb is null) return list;
 
-                dynamic items = rb.Items();
+                items = rb.Items();
                 int count = (int)items.Count;
                 int limit = Math.Min(count, maxCount);
 
                 for (int i = 0; i < limit; i++)
                 {
+                    dynamic? item = null;
                     try
                     {
-                        dynamic item = items.Item(i);
+                        item = items.Item(i);
                         string name = Convert.ToString(item.Name) ?? string.Empty;
                         string path = Convert.ToString(item.Path) ?? string.Empty;
                         bool isFolder = (bool)item.IsFolder;
@@ -454,14 +527,17 @@ public sealed class FileSystemService
                     {
                         // Skip unreadable shell item
                     }
+                    finally
+                    {
+                        if (item is not null && Marshal.IsComObject(item)) Marshal.ReleaseComObject(item);
+                    }
                 }
             }
             finally
             {
-                if (Marshal.IsComObject(shell))
-                {
-                    Marshal.ReleaseComObject(shell);
-                }
+                if (items is not null && Marshal.IsComObject(items)) Marshal.ReleaseComObject(items);
+                if (rb is not null && Marshal.IsComObject(rb)) Marshal.ReleaseComObject(rb);
+                if (Marshal.IsComObject(shell)) Marshal.ReleaseComObject(shell);
             }
 
             return list;
@@ -479,20 +555,30 @@ public sealed class FileSystemService
             dynamic? shell = Activator.CreateInstance(shellType);
             if (shell is null) return false;
 
+            dynamic? rb = null;
+            dynamic? items = null;
             try
             {
-                dynamic? rb = shell.NameSpace(10);
+                rb = shell.NameSpace(10);
                 if (rb is null) return false;
-                dynamic items = rb.Items();
+                items = rb.Items();
                 int count = (int)items.Count;
                 for (int i = 0; i < count; i++)
                 {
-                    dynamic item = items.Item(i);
-                    string path = Convert.ToString(item.Path) ?? string.Empty;
-                    if (string.Equals(path, recyclePath, StringComparison.OrdinalIgnoreCase))
+                    dynamic? item = null;
+                    try
                     {
-                        item.InvokeVerb("Restore");
-                        return true;
+                        item = items.Item(i);
+                        string path = Convert.ToString(item.Path) ?? string.Empty;
+                        if (string.Equals(path, recyclePath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            item.InvokeVerb("Restore");
+                            return true;
+                        }
+                    }
+                    finally
+                    {
+                        if (item is not null && Marshal.IsComObject(item)) Marshal.ReleaseComObject(item);
                     }
                 }
                 return false;
@@ -503,10 +589,9 @@ public sealed class FileSystemService
             }
             finally
             {
-                if (Marshal.IsComObject(shell))
-                {
-                    Marshal.ReleaseComObject(shell);
-                }
+                if (items is not null && Marshal.IsComObject(items)) Marshal.ReleaseComObject(items);
+                if (rb is not null && Marshal.IsComObject(rb)) Marshal.ReleaseComObject(rb);
+                if (Marshal.IsComObject(shell)) Marshal.ReleaseComObject(shell);
             }
         });
     }
@@ -647,10 +732,12 @@ public sealed class FileSystemService
         if (!File.Exists(path)) return string.Empty;
 
         PdfiumService.AcquireLibrary();
-        PdfiumService.GlobalPdfGate.Wait();
+        bool gateAcquired = false;
         IntPtr doc = IntPtr.Zero;
         try
         {
+            PdfiumService.GlobalPdfGate.Wait();
+            gateAcquired = true;
             doc = PdfiumNative.FPDF_LoadDocument(path, null);
             if (doc == IntPtr.Zero) return string.Empty;
 
@@ -708,16 +795,23 @@ public sealed class FileSystemService
             {
                 PdfiumNative.FPDF_CloseDocument(doc);
             }
-            PdfiumService.GlobalPdfGate.Release();
+            if (gateAcquired)
+            {
+                PdfiumService.GlobalPdfGate.Release();
+            }
             PdfiumService.ReleaseLibrary();
         }
     }
 
     public void OpenWithDefaultApp(string path)
     {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            throw new FileNotFoundException("File not found.", path);
+        }
         Process.Start(new ProcessStartInfo
         {
-            FileName = path,
+            FileName = Path.GetFullPath(path),
             UseShellExecute = true
         });
     }
@@ -993,7 +1087,8 @@ public sealed class FileSystemService
         var text = System.Text.Encoding.UTF8.GetString(buffer, 0, read);
         if (fs.Length > maxBytes)
         {
-            text += "\n\n--- Preview truncated at 128 KB ---";
+            int kb = Math.Max(1, maxBytes / 1024);
+            text += $"\n\n--- Preview truncated at {kb} KB ---";
         }
         return text;
     }
@@ -1003,10 +1098,20 @@ public sealed class FileSystemService
         Directory.CreateDirectory(destinationDir);
         foreach (var file in Directory.EnumerateFiles(sourceDir))
         {
+            try
+            {
+                if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) continue;
+            }
+            catch { continue; }
             File.Copy(file, Path.Combine(destinationDir, Path.GetFileName(file)), overwrite: false);
         }
         foreach (var subDir in Directory.EnumerateDirectories(sourceDir))
         {
+            try
+            {
+                if ((File.GetAttributes(subDir) & FileAttributes.ReparsePoint) != 0) continue;
+            }
+            catch { continue; }
             CopyDirectoryRecursive(subDir, Path.Combine(destinationDir, Path.GetFileName(subDir)));
         }
     }

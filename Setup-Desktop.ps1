@@ -4,7 +4,9 @@
     Desktop & Start Menu shortcuts with custom multi-resolution icons.
 #>
 [CmdletBinding()]
-param()
+param(
+    [switch]$BackupPrevious
+)
 
 $ErrorActionPreference = "Stop"
 
@@ -31,6 +33,17 @@ $HydrogenStage  = Join-Path $SuiteRoot "Hydrogen"
 $UraniumStage   = Join-Path $SuiteRoot "UraniumDocs"
 
 Write-Host "Staging self-contained suite into $SuiteRoot..." -ForegroundColor Cyan
+if ($BackupPrevious -and (Test-Path $HydrogenStage)) {
+    $HydrogenV2Bak = Join-Path $SuiteRoot "Hydrogen-v2-backup"
+    if (-not (Test-Path $HydrogenV2Bak)) {
+        New-Item -ItemType Directory -Path $HydrogenV2Bak -Force | Out-Null
+        $null = & robocopy $HydrogenStage $HydrogenV2Bak /MIR /R:1 /W:1 /NFL /NDL /NJH /NJS
+        if ($LASTEXITCODE -ge 8) {
+            throw "Failed to create Hydrogen-v2-backup (robocopy exit code $LASTEXITCODE)."
+        }
+        Write-Host "Saved previous Hydrogen binaries to: $HydrogenV2Bak" -ForegroundColor DarkGray
+    }
+}
 New-Item -ItemType Directory -Path $HydrogenStage -Force | Out-Null
 New-Item -ItemType Directory -Path $UraniumStage -Force | Out-Null
 

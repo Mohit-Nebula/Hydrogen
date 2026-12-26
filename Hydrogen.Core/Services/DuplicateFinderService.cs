@@ -1,16 +1,24 @@
+using System.Buffers;
 using System.Security.Cryptography;
+using Hydrogen.Core.Interop;
 using Hydrogen.Core.Models;
 
 namespace Hydrogen.Core.Services;
 
 /// <summary>
-/// Fast, low-RAM Duplicate &amp; Heavy File Finder using 2-step matching:
-/// 1) Exact file size grouping, 2) 64 KB partial SHA-256 hash on size collisions.
+/// Accurate, low-RAM Duplicate &amp; Heavy File Finder using 3-stage matching:
+/// 1) Exact file size grouping, 2) 64 KB partial SHA-256 hash, 3) Full-file streaming SHA-256 hash.
+/// Skips reparse points and OneDrive cloud placeholders to prevent infinite loops or unwanted downloads.
 /// </summary>
 public sealed class DuplicateFinderService
 {
     private const int PartialHashBytes = 64 * 1024;
+    private const int FullHashChunkBytes = 256 * 1024;
     private const long HeavyFileThresholdBytes = 10L * 1024 * 1024;
+    private const int CloudPlaceholderMask =
+        NativeMethods.FILE_ATTRIBUTE_OFFLINE |
+        NativeMethods.FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS |
+        NativeMethods.FILE_ATTRIBUTE_RECALL_ON_OPEN;
 
     public Task<DuplicateScanResult> ScanFolderAsync(
         string folderPath,
@@ -42,7 +50,7 @@ public sealed class DuplicateFinderService
         {
             IgnoreInaccessible = true,
             RecurseSubdirectories = true,
-            AttributesToSkip = FileAttributes.System | FileAttributes.Hidden
+            AttributesToSkip = FileAttributes.System | FileAttributes.Hidden | FileAttributes.ReparsePoint
         };
 
         foreach (var root in folderPaths.Distinct(StringComparer.OrdinalIgnoreCase))
@@ -61,13 +69,35 @@ public sealed class DuplicateFinderService
                     continue;
                 }
 
+                // Skip OneDrive / cloud-only placeholders so scanning never hydrates files
+                try
+                {
+                    if (((int)fi.Attributes & CloudPlaceholderMask) != 0)
+                    {
+                        continue;
+                    }
+                }
+                catch
+                {
+                    continue;
+                }
+
                 scanned++;
                 if (scanned % 100 == 0)
                 {
                     scannedProgress?.Report(scanned);
                 }
 
-                long len = fi.Length;
+                long len;
+                try
+                {
+                    len = fi.Length;
+                }
+                catch
+                {
+                    continue;
+                }
+
                 if (len <= 0)
                 {
                     continue;
@@ -109,48 +139,68 @@ public sealed class DuplicateFinderService
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            var byHash = new Dictionary<string, List<FileInfo>>(StringComparer.Ordinal);
+            // Stage 2: 64 KB head hash
+            var byPartialHash = new Dictionary<string, List<FileInfo>>(StringComparer.Ordinal);
             foreach (var fi in kvp.Value)
             {
-                var hash = ComputePartialSha256(fi.FullName, readBuffer);
-                if (hash is null)
+                cancellationToken.ThrowIfCancellationRequested();
+                var partialHash = ComputePartialSha256(fi.FullName, readBuffer);
+                if (partialHash is null)
                 {
                     continue;
                 }
 
-                if (!byHash.TryGetValue(hash, out var list))
+                if (!byPartialHash.TryGetValue(partialHash, out var list))
                 {
                     list = new List<FileInfo>(2);
-                    byHash[hash] = list;
+                    byPartialHash[partialHash] = list;
                 }
                 list.Add(fi);
             }
 
-            foreach (var hashGroup in byHash)
+            // Stage 3: Full-file streaming SHA-256 for true collision confirmation
+            foreach (var partialGroup in byPartialHash)
             {
-                if (hashGroup.Value.Count < 2)
+                if (partialGroup.Value.Count < 2)
                 {
                     continue;
                 }
 
-                var ordered = hashGroup.Value.OrderBy(f => f.CreationTimeUtc).ToList();
-                var group = new DuplicateGroup
+                var byFullHash = kvp.Key <= PartialHashBytes
+                    ? new Dictionary<string, List<FileInfo>>(StringComparer.Ordinal) { [partialGroup.Key] = partialGroup.Value }
+                    : ComputeFullHashGroups(partialGroup.Value, cancellationToken);
+
+                foreach (var hashGroup in byFullHash)
                 {
-                    SizeBytes = kvp.Key,
-                    SizeDisplay = FileSystemService.FormatBytesCompact(kvp.Key),
-                    PartialHash = hashGroup.Key[..12],
-                    Files = ordered.Select((f, idx) => new DuplicateFileInfo
+                    if (hashGroup.Value.Count < 2)
                     {
-                        FullPath = f.FullName,
-                        Name = f.Name,
-                        Directory = f.DirectoryName ?? string.Empty,
+                        continue;
+                    }
+
+                    // Keep oldest LastWriteTimeUtc first; never auto-delete without explicit user confirmation
+                    var ordered = hashGroup.Value
+                        .OrderBy(f => f.LastWriteTimeUtc)
+                        .ThenBy(f => f.FullName, StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+
+                    var group = new DuplicateGroup
+                    {
                         SizeBytes = kvp.Key,
                         SizeDisplay = FileSystemService.FormatBytesCompact(kvp.Key),
-                        LastModified = f.LastWriteTime,
-                        IsCheckedForDeletion = idx > 0 // Keep oldest, pre-select duplicates
-                    }).ToList()
-                };
-                duplicateGroups.Add(group);
+                        PartialHash = hashGroup.Key[..12],
+                        Files = ordered.Select((f, idx) => new DuplicateFileInfo
+                        {
+                            FullPath = f.FullName,
+                            Name = f.Name,
+                            Directory = f.DirectoryName ?? string.Empty,
+                            SizeBytes = kvp.Key,
+                            SizeDisplay = FileSystemService.FormatBytesCompact(kvp.Key),
+                            LastModified = f.LastWriteTime,
+                            IsCheckedForDeletion = false // Safe default: user explicitly chooses which copies to trash
+                        }).ToList()
+                    };
+                    duplicateGroups.Add(group);
+                }
             }
         }
 
@@ -160,6 +210,39 @@ public sealed class DuplicateFinderService
             DuplicateGroups = duplicateGroups.OrderByDescending(g => g.SizeBytes * (g.Files.Count - 1)).ToList(),
             HeavyFiles = heavyFiles.OrderByDescending(h => h.SizeBytes).Take(50).ToList()
         };
+    }
+
+    private static Dictionary<string, List<FileInfo>> ComputeFullHashGroups(
+        List<FileInfo> candidates,
+        CancellationToken cancellationToken)
+    {
+        var byFullHash = new Dictionary<string, List<FileInfo>>(StringComparer.Ordinal);
+        byte[] chunk = ArrayPool<byte>.Shared.Rent(FullHashChunkBytes);
+        try
+        {
+            foreach (var fi in candidates)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var fullHash = ComputeFullSha256(fi.FullName, chunk, cancellationToken);
+                if (fullHash is null)
+                {
+                    continue;
+                }
+
+                if (!byFullHash.TryGetValue(fullHash, out var list))
+                {
+                    list = new List<FileInfo>(2);
+                    byFullHash[fullHash] = list;
+                }
+                list.Add(fi);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(chunk);
+        }
+
+        return byFullHash;
     }
 
     private static string? ComputePartialSha256(string path, byte[] buffer)
@@ -174,6 +257,30 @@ public sealed class DuplicateFinderService
             }
             var hash = SHA256.HashData(buffer.AsSpan(0, read));
             return Convert.ToHexString(hash);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? ComputeFullSha256(string path, byte[] buffer, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, FullHashChunkBytes, FileOptions.SequentialScan);
+            using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            int read;
+            while ((read = fs.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                hasher.AppendData(buffer, 0, read);
+            }
+            return Convert.ToHexString(hasher.GetHashAndReset());
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch
         {

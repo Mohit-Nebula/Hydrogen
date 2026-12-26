@@ -280,7 +280,10 @@ public sealed class ShellThumbnailService : IDisposable
         try
         {
             var attrs = (int)File.GetAttributes(path);
-            const int cloudMask = NativeMethods.FILE_ATTRIBUTE_OFFLINE | NativeMethods.FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+            const int cloudMask =
+                NativeMethods.FILE_ATTRIBUTE_OFFLINE |
+                NativeMethods.FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS |
+                NativeMethods.FILE_ATTRIBUTE_RECALL_ON_OPEN;
             return (attrs & cloudMask) != 0;
         }
         catch
@@ -591,6 +594,11 @@ public sealed class ShellThumbnailService : IDisposable
             }
             _disposed = true;
             _queue.CompleteAdding();
+            foreach (var thread in _threads)
+            {
+                try { thread.Join(TimeSpan.FromMilliseconds(500)); } catch { }
+            }
+            try { _queue.Dispose(); } catch { }
         }
     }
 }

@@ -120,7 +120,7 @@ public sealed class PdfiumService : IDisposable
 
     public void CloseDocumentSync(IntPtr docHandle)
     {
-        if (docHandle == IntPtr.Zero)
+        if (_disposed || docHandle == IntPtr.Zero)
         {
             return;
         }
@@ -457,8 +457,10 @@ public sealed class PdfiumService : IDisposable
                     return null;
                 }
 
+                // Clone before storing in LRU so EvictThumbnailCache/ClearThumbnailCache cannot dispose 'rendered' mid-clone.
+                var copy = CloneBitmap(rendered);
                 StoreThumbnailInLru(key, rendered);
-                return CloneBitmap(rendered);
+                return copy;
             }, cancellationToken).ConfigureAwait(false);
         }
         finally
@@ -1232,6 +1234,7 @@ public sealed class PdfiumService : IDisposable
                     PdfiumNative.FPDFAnnot_SetColor(annot, PdfiumNative.FPDFANNOT_COLORTYPE_Color, r, g, b, a);
 
                     float minL = float.MaxValue, maxR = float.MinValue, minB = float.MaxValue, maxT = float.MinValue;
+                    int appended = 0;
                     foreach (var q in quads)
                     {
                         var fq = new PdfiumNative.FS_QUADPOINTSF
@@ -1245,12 +1248,23 @@ public sealed class PdfiumService : IDisposable
                             x4 = q.X4,
                             y4 = q.Y4
                         };
-                        PdfiumNative.FPDFAnnot_AppendAttachmentPoints(annot, ref fq);
+                        if (!PdfiumNative.FPDFAnnot_AppendAttachmentPoints(annot, ref fq))
+                        {
+                            continue;
+                        }
+                        appended++;
 
                         minL = Math.Min(minL, Math.Min(Math.Min(q.X1, q.X2), Math.Min(q.X3, q.X4)));
                         maxR = Math.Max(maxR, Math.Max(Math.Max(q.X1, q.X2), Math.Max(q.X3, q.X4)));
                         minB = Math.Min(minB, Math.Min(Math.Min(q.Y1, q.Y2), Math.Min(q.Y3, q.Y4)));
                         maxT = Math.Max(maxT, Math.Max(Math.Max(q.Y1, q.Y2), Math.Max(q.Y3, q.Y4)));
+                    }
+
+                    if (appended == 0)
+                    {
+                        PdfiumNative.FPDFPage_CloseAnnot(annot);
+                        annot = IntPtr.Zero;
+                        return null;
                     }
 
                     var rect = new PdfiumNative.FS_RECTF
@@ -2088,57 +2102,84 @@ public sealed class PdfiumService : IDisposable
 
     private static void SaveDocumentCore(IntPtr docHandle, string destinationPath)
     {
-        string? dir = Path.GetDirectoryName(destinationPath);
+        string fullDest = Path.GetFullPath(destinationPath);
+        string? dir = Path.GetDirectoryName(fullDest);
         if (!string.IsNullOrWhiteSpace(dir))
         {
             Directory.CreateDirectory(dir);
         }
 
-        using var fs = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536);
-        Exception? writeError = null;
+        string tempPath = Path.Combine(
+            dir ?? Environment.CurrentDirectory,
+            $".{Path.GetFileName(fullDest)}.{Guid.NewGuid():N}.tmp");
+        bool committed = false;
 
-        PdfiumNative.FPDF_WriteBlockCallback writer = (_, pData, size) =>
+        try
         {
-            if (size == 0) return 1;
-            byte[] buf = ArrayPool<byte>.Shared.Rent((int)size);
-            try
+            using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536))
             {
-                Marshal.Copy(pData, buf, 0, (int)size);
-                fs.Write(buf, 0, (int)size);
-                return 1;
-            }
-            catch (Exception ex)
-            {
-                writeError = ex;
-                return 0;
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(buf);
-            }
-        };
+                Exception? writeError = null;
 
-        IntPtr fnPtr = Marshal.GetFunctionPointerForDelegate(writer);
-        var fileWrite = new PdfiumNative.FPDF_FILEWRITE
-        {
-            version = 1,
-            WriteBlock = fnPtr
-        };
+                PdfiumNative.FPDF_WriteBlockCallback writer = (_, pData, size) =>
+                {
+                    if (size == 0) return 1;
+                    if (size > int.MaxValue)
+                    {
+                        writeError = new IOException("PDF write block exceeded supported buffer size.");
+                        return 0;
+                    }
+                    int count = (int)size;
+                    byte[] buf = ArrayPool<byte>.Shared.Rent(count);
+                    try
+                    {
+                        Marshal.Copy(pData, buf, 0, count);
+                        fs.Write(buf, 0, count);
+                        return 1;
+                    }
+                    catch (Exception ex)
+                    {
+                        writeError = ex;
+                        return 0;
+                    }
+                    finally
+                    {
+                        ArrayPool<byte>.Shared.Return(buf);
+                    }
+                };
 
-        bool ok = PdfiumNative.FPDF_SaveAsCopy(docHandle, ref fileWrite, PdfiumNative.FPDF_SAVE_NO_INCREMENTAL);
-        GC.KeepAlive(writer);
+                IntPtr fnPtr = Marshal.GetFunctionPointerForDelegate(writer);
+                var fileWrite = new PdfiumNative.FPDF_FILEWRITE
+                {
+                    version = 1,
+                    WriteBlock = fnPtr
+                };
 
-        if (writeError is not null)
-        {
-            throw new IOException($"Error writing PDF bytes: {writeError.Message}", writeError);
+                bool ok = PdfiumNative.FPDF_SaveAsCopy(docHandle, ref fileWrite, PdfiumNative.FPDF_SAVE_NO_INCREMENTAL);
+                GC.KeepAlive(writer);
+
+                if (writeError is not null)
+                {
+                    throw new IOException($"Error writing PDF bytes: {writeError.Message}", writeError);
+                }
+
+                if (!ok)
+                {
+                    throw new IOException($"PDFium FPDF_SaveAsCopy failed (error {PdfiumNative.FPDF_GetLastError()}).");
+                }
+
+                fs.Flush(flushToDisk: true);
+            }
+
+            File.Move(tempPath, fullDest, overwrite: true);
+            committed = true;
         }
-
-        if (!ok)
+        finally
         {
-            throw new IOException($"PDFium FPDF_SaveAsCopy failed (error {PdfiumNative.FPDF_GetLastError()}).");
+            if (!committed)
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            }
         }
-
-        fs.Flush();
     }
 
     // =========================================================================
@@ -2533,13 +2574,23 @@ public sealed class PdfiumService : IDisposable
         return indices;
     }
 
+    private int _disposedFlag;
+
     public void Dispose()
     {
-        if (_disposed) return;
+        if (Interlocked.Exchange(ref _disposedFlag, 1) != 0) return;
         _disposed = true;
 
-        ClearThumbnailCache();
-        ReleaseLibrary();
+        _pdfGate.Wait();
+        try
+        {
+            ClearThumbnailCache();
+            ReleaseLibrary();
+        }
+        finally
+        {
+            _pdfGate.Release();
+        }
     }
 
     private readonly record struct ThumbKey(string FilePath, int PageIndex, PdfReadingMode Mode) : IEquatable<ThumbKey>

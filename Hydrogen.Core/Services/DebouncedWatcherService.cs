@@ -1,5 +1,3 @@
-using Hydrogen.Core.Interop;
-
 namespace Hydrogen.Core.Services;
 
 /// <summary>
@@ -79,7 +77,26 @@ public sealed class DebouncedWatcherService : IDisposable
 
     private void OnFsEvent(object sender, FileSystemEventArgs e) => ScheduleDebounce();
     private void OnFsRenamed(object sender, RenamedEventArgs e) => ScheduleDebounce();
-    private void OnFsError(object sender, ErrorEventArgs e) => ScheduleDebounce();
+    private void OnFsError(object sender, ErrorEventArgs e)
+    {
+        string? path;
+        lock (_gate)
+        {
+            path = _watchedPath;
+        }
+        if (!string.IsNullOrWhiteSpace(path) && !_disposed)
+        {
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(350).ConfigureAwait(false);
+                if (!_disposed && Directory.Exists(path))
+                {
+                    Watch(path);
+                    ScheduleDebounce();
+                }
+            });
+        }
+    }
 
     private void ScheduleDebounce()
     {

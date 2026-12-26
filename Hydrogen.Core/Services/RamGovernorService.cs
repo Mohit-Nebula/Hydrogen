@@ -26,11 +26,12 @@ public sealed class RamGovernorService : IDisposable
     private long _autoEvictThresholdBytes = AutoEvictThresholdBytes;
     private DateTime _lastActivityUtc = DateTime.UtcNow;
     private DateTime _lastAutoTrimUtc = DateTime.MinValue;
-    private Func<long>? _extraFootprintProvider;
+    private volatile Func<long>? _extraFootprintProvider;
+    private int _tickInProgress;
     private bool _isMinimized;
     private bool _trimmedForCurrentIdle;
     private bool _trimmedForCurrentMinimize;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public RamGovernorService(ShellThumbnailService thumbnailService)
         : this(
@@ -209,52 +210,60 @@ public sealed class RamGovernorService : IDisposable
 
     private void OnWatchdogTick(object? state)
     {
-        if (_disposed)
+        if (_disposed || Interlocked.CompareExchange(ref _tickInProgress, 1, 0) != 0)
         {
             return;
         }
 
-        var stats = GetMemoryStats();
-        MemoryUpdated?.Invoke(this, stats);
-
-        if (stats.PrivateWorkingSetBytes > Interlocked.Read(ref _autoEvictThresholdBytes))
+        try
         {
-            bool canAutoTrim = false;
+            var stats = GetMemoryStats();
+            MemoryUpdated?.Invoke(this, stats);
+
+            long combinedBytes = stats.PrivateWorkingSetBytes + stats.WebViewBytes;
+            if (stats.PrivateWorkingSetBytes > Interlocked.Read(ref _autoEvictThresholdBytes) ||
+                combinedBytes > (long)(Interlocked.Read(ref _autoEvictThresholdBytes) * 1.65))
+            {
+                bool canAutoTrim = false;
+                lock (_stateLock)
+                {
+                    if (DateTime.UtcNow - _lastAutoTrimUtc >= MinAutoTrimCooldown)
+                    {
+                        _lastAutoTrimUtc = DateTime.UtcNow;
+                        canAutoTrim = true;
+                    }
+                }
+
+                if (canAutoTrim)
+                {
+                    TrimMemory(evictThumbnailsFraction: 0.50);
+                }
+                return;
+            }
+
+            bool shouldIdleTrim = false;
             lock (_stateLock)
             {
-                if (DateTime.UtcNow - _lastAutoTrimUtc >= MinAutoTrimCooldown)
+                if (_isMinimized && !_trimmedForCurrentMinimize)
                 {
-                    _lastAutoTrimUtc = DateTime.UtcNow;
-                    canAutoTrim = true;
+                    _trimmedForCurrentMinimize = true;
+                    shouldIdleTrim = true;
+                }
+                else if (!_trimmedForCurrentIdle && (DateTime.UtcNow - _lastActivityUtc) >= IdleTrimDelay)
+                {
+                    _trimmedForCurrentIdle = true;
+                    shouldIdleTrim = true;
                 }
             }
 
-            if (canAutoTrim)
+            if (shouldIdleTrim)
             {
-                _evictCacheCallback(0.50);
                 TrimMemory();
             }
-            return;
         }
-
-        bool shouldIdleTrim = false;
-        lock (_stateLock)
+        finally
         {
-            if (_isMinimized && !_trimmedForCurrentMinimize)
-            {
-                _trimmedForCurrentMinimize = true;
-                shouldIdleTrim = true;
-            }
-            else if (!_trimmedForCurrentIdle && (DateTime.UtcNow - _lastActivityUtc) >= IdleTrimDelay)
-            {
-                _trimmedForCurrentIdle = true;
-                shouldIdleTrim = true;
-            }
-        }
-
-        if (shouldIdleTrim)
-        {
-            TrimMemory();
+            Interlocked.Exchange(ref _tickInProgress, 0);
         }
     }
 

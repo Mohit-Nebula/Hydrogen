@@ -24,10 +24,11 @@ public sealed class AutoWatchService : IDisposable
     private readonly ConcurrentDictionary<string, byte> _inFlightPaths = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, DateTime> _retryCooldowns = new(StringComparer.OrdinalIgnoreCase);
 
-    private bool _isEnabled;
-    private bool _disposed;
-    private string? _lastError;
-    private string? _lastOrganizedSummary;
+    private volatile bool _isEnabled;
+    private volatile bool _disposed;
+    private volatile string? _lastError;
+    private volatile string? _lastOrganizedSummary;
+    private int _scanInProgress;
 
     public AutoWatchService(
         DatabaseService database,
@@ -60,12 +61,15 @@ public sealed class AutoWatchService : IDisposable
 
     public void SetEnabled(bool enabled)
     {
-        if (_isEnabled == enabled && _watchers.Count > 0 == enabled)
+        lock (_watcherLock)
         {
-            return;
+            if (_isEnabled == enabled && (_watchers.Count > 0) == enabled)
+            {
+                return;
+            }
+            _isEnabled = enabled;
         }
 
-        _isEnabled = enabled;
         if (enabled)
         {
             ReloadWatchers();
@@ -173,7 +177,27 @@ public sealed class AutoWatchService : IDisposable
             return true;
         }
 
-        var orGroups = pattern.Split(new[] { '|', ',' }, StringSplitOptions.RemoveEmptyEntries);
+        // Split on '|' first so commas inside English phrases (e.g. "work, power and energy") stay intact.
+        var pipeGroups = pattern.Split('|', StringSplitOptions.RemoveEmptyEntries);
+        var orGroups = new List<string>(pipeGroups.Length);
+        foreach (var pg in pipeGroups)
+        {
+            var trimmed = pg.Trim();
+            if (string.IsNullOrEmpty(trimmed)) continue;
+            if (trimmed.Contains(',') && !trimmed.Contains(" and ", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (var cg in trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var ct = cg.Trim();
+                    if (!string.IsNullOrEmpty(ct)) orGroups.Add(ct);
+                }
+            }
+            else
+            {
+                orGroups.Add(trimmed);
+            }
+        }
+
         foreach (var orGroup in orGroups)
         {
             var andTerms = orGroup.Split(new[] { '+', '&' }, StringSplitOptions.RemoveEmptyEntries);
@@ -182,6 +206,7 @@ public sealed class AutoWatchService : IDisposable
                 continue;
             }
 
+            int matchedTerms = 0;
             bool allMatch = true;
             foreach (var rawTerm in andTerms)
             {
@@ -190,20 +215,56 @@ public sealed class AutoWatchService : IDisposable
                 {
                     continue;
                 }
-                if (!fileName.Contains(term, StringComparison.OrdinalIgnoreCase))
+                if (!MatchesSingleTerm(fileName, term))
                 {
                     allMatch = false;
                     break;
                 }
+                matchedTerms++;
             }
 
-            if (allMatch)
+            if (allMatch && matchedTerms > 0)
             {
                 return true;
             }
         }
 
         return false;
+    }
+
+    private static bool MatchesSingleTerm(string haystack, string term)
+    {
+        // Use non-alphanumeric boundary matching for short/plain-word tokens to avoid false positives
+        // like "ether" matching "together", "work" matching "homework", or "1d" matching "1day".
+        bool isPlainAlphaNum = true;
+        for (int i = 0; i < term.Length; i++)
+        {
+            char c = term[i];
+            if (!char.IsLetterOrDigit(c))
+            {
+                isPlainAlphaNum = false;
+                break;
+            }
+        }
+
+        if (isPlainAlphaNum && term.Length <= 6)
+        {
+            int start = 0;
+            while ((start = haystack.IndexOf(term, start, StringComparison.OrdinalIgnoreCase)) >= 0)
+            {
+                bool leftOk = start == 0 || !char.IsLetterOrDigit(haystack[start - 1]);
+                int end = start + term.Length;
+                bool rightOk = end >= haystack.Length || !char.IsLetterOrDigit(haystack[end]);
+                if (leftOk && rightOk)
+                {
+                    return true;
+                }
+                start += 1;
+            }
+            return false;
+        }
+
+        return haystack.Contains(term, StringComparison.OrdinalIgnoreCase);
     }
 
     private void OnFileActivity(object sender, FileSystemEventArgs e)
@@ -231,7 +292,19 @@ public sealed class AutoWatchService : IDisposable
 
     private void OnWatcherError(object sender, ErrorEventArgs e)
     {
-        _lastError = e.GetException()?.Message ?? "Watcher error";
+        var ex = e.GetException();
+        _lastError = ex?.Message ?? "Watcher error";
+        if (!_disposed && _isEnabled)
+        {
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(500).ConfigureAwait(false);
+                if (!_disposed && _isEnabled)
+                {
+                    ReloadWatchers();
+                }
+            });
+        }
     }
 
     private void QueueCandidate(string fullPath, bool isChangedEvent = false)
@@ -508,10 +581,15 @@ public sealed class AutoWatchService : IDisposable
 
             try
             {
-                var dest = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rule.DestinationPath));
+                var dest = Path.GetFullPath(rule.DestinationPath);
+                if (!string.Equals(Path.GetPathRoot(dest), dest, StringComparison.OrdinalIgnoreCase))
+                {
+                    dest = Path.TrimEndingDirectorySeparator(dest);
+                }
                 if (string.Equals(fileDir, dest, StringComparison.OrdinalIgnoreCase) ||
-                    (!dest.EndsWith(Path.DirectorySeparatorChar) &&
-                     fileDir.StartsWith(dest + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+                    (dest.EndsWith(Path.DirectorySeparatorChar)
+                        ? fileDir.StartsWith(dest, StringComparison.OrdinalIgnoreCase)
+                        : fileDir.StartsWith(dest + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
                 {
                     return true;
                 }
@@ -642,6 +720,13 @@ public sealed class AutoWatchService : IDisposable
 
             try
             {
+                var attrs = File.GetAttributes(path);
+                if ((attrs & FileAttributes.ReadOnly) != 0)
+                {
+                    using var roFs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    return true;
+                }
+
                 using var fs = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
                 return true;
             }
@@ -684,6 +769,23 @@ public sealed class AutoWatchService : IDisposable
 
     public AutoWatchScanResult ScanExistingFiles(long? sourceId = null, bool specificRulesOnly = true)
     {
+        if (Interlocked.CompareExchange(ref _scanInProgress, 1, 0) != 0)
+        {
+            return new AutoWatchScanResult(0, 0, 0, Array.Empty<AutoWatchHistoryEntry>(), new[] { "A scan is already running." });
+        }
+
+        try
+        {
+            return ScanExistingFilesCore(sourceId, specificRulesOnly);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _scanInProgress, 0);
+        }
+    }
+
+    private AutoWatchScanResult ScanExistingFilesCore(long? sourceId, bool specificRulesOnly)
+    {
         var rules = _database.GetAutoWatchRules();
         var sources = _database.GetAutoWatchSources()
             .Where(s => sourceId.HasValue ? s.Id == sourceId.Value : s.IsEnabled)
@@ -718,6 +820,13 @@ public sealed class AutoWatchService : IDisposable
                 {
                     continue;
                 }
+
+                if (!_inFlightPaths.TryAdd(filePath, 0))
+                {
+                    continue;
+                }
+                try
+                {
 
                 scannedCount++;
                 var fileName = Path.GetFileName(filePath);
@@ -787,6 +896,11 @@ public sealed class AutoWatchService : IDisposable
                     var err = $"Move failed ({fileName}): {ex.Message}";
                     _lastError = err;
                     errors.Add(err);
+                }
+                }
+                finally
+                {
+                    _inFlightPaths.TryRemove(filePath, out _);
                 }
             }
         }

@@ -19,12 +19,14 @@ public sealed class IpcBridgeService : IDisposable
     public const string ActionRevealFolder = "RevealFolder";
     public const string ActionThemeChanged = "ThemeChanged";
     public const string ActionFocusWindow = "FocusWindow";
+    public const int MaxPayloadBytes = 1024 * 1024; // 1 MB safety cap
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
         PropertyNameCaseInsensitive = true
     };
 
+    private readonly object _lifecycleLock = new();
     private CancellationTokenSource? _serverCts;
     private Task? _serverTask;
     private bool _disposed;
@@ -33,30 +35,72 @@ public sealed class IpcBridgeService : IDisposable
 
     public void StartServer(string pipeName)
     {
-        if (_disposed || _serverCts is not null) return;
-
-        _serverCts = new CancellationTokenSource();
-        var ct = _serverCts.Token;
-        _serverTask = Task.Run(() => RunServerLoopAsync(pipeName, ct), ct);
+        lock (_lifecycleLock)
+        {
+            if (_disposed || _serverCts is not null) return;
+            _serverCts = new CancellationTokenSource();
+            var ct = _serverCts.Token;
+            _serverTask = Task.Run(() => RunServerLoopAsync(pipeName, ct), ct);
+        }
     }
 
     private async Task RunServerLoopAsync(string pipeName, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
+            NamedPipeServerStream? server = null;
             try
             {
-                await using var server = new NamedPipeServerStream(
+                server = new NamedPipeServerStream(
                     pipeName,
                     PipeDirection.In,
                     NamedPipeServerStream.MaxAllowedServerInstances,
                     PipeTransmissionMode.Byte,
-                    PipeOptions.Asynchronous);
+                    PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
                 await server.WaitForConnectionAsync(ct).ConfigureAwait(false);
 
-                using var reader = new StreamReader(server, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 4096, leaveOpen: true);
-                string payload = await reader.ReadToEndAsync(ct).ConfigureAwait(false);
+                // Hand off each connected client concurrently so a stalled client cannot block IPC
+                var connected = server;
+                server = null;
+                _ = Task.Run(() => ReadAndDispatchClientAsync(connected, ct), ct);
+            }
+            catch (OperationCanceledException)
+            {
+                server?.Dispose();
+                break;
+            }
+            catch
+            {
+                server?.Dispose();
+                try { await Task.Delay(120, ct).ConfigureAwait(false); } catch { break; }
+            }
+        }
+    }
+
+    private async Task ReadAndDispatchClientAsync(NamedPipeServerStream server, CancellationToken outerCt)
+    {
+        await using (server.ConfigureAwait(false))
+        {
+            try
+            {
+                using var readCts = CancellationTokenSource.CreateLinkedTokenSource(outerCt);
+                readCts.CancelAfter(TimeSpan.FromSeconds(5));
+
+                using var ms = new MemoryStream();
+                byte[] buffer = new byte[4096];
+                int read;
+                while ((read = await server.ReadAsync(buffer, readCts.Token).ConfigureAwait(false)) > 0)
+                {
+                    if (ms.Length + read > MaxPayloadBytes)
+                    {
+                        return; // Reject oversized payload safely
+                    }
+                    ms.Write(buffer, 0, read);
+                }
+
+                if (ms.Length == 0) return;
+                string payload = Encoding.UTF8.GetString(ms.ToArray());
                 if (!string.IsNullOrWhiteSpace(payload))
                 {
                     var msg = JsonSerializer.Deserialize<IpcBridgeMessage>(payload, JsonOpts);
@@ -66,14 +110,9 @@ public sealed class IpcBridgeService : IDisposable
                     }
                 }
             }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
             catch
             {
-                // Transient pipe reset; brief backoff before accepting next client
-                try { await Task.Delay(120, ct).ConfigureAwait(false); } catch { break; }
+                // Ignore malformed or timed-out IPC client
             }
         }
     }
@@ -146,27 +185,25 @@ public sealed class IpcBridgeService : IDisposable
             return (false, "UraniumDocs.exe not found. Build UraniumDocs or run Setup-Desktop.ps1.");
         }
 
-        var args = new List<string>(validPaths.Length + 2);
+        var psi = new ProcessStartInfo
+        {
+            FileName = exe,
+            WorkingDirectory = Path.GetDirectoryName(exe) ?? Environment.CurrentDirectory,
+            UseShellExecute = false
+        };
         foreach (var p in validPaths)
         {
-            args.Add($"\"{p}\"");
+            psi.ArgumentList.Add(p);
         }
         if (targetPageIndex.HasValue && targetPageIndex.Value >= 0)
         {
-            args.Add($"--page={targetPageIndex.Value}");
+            psi.ArgumentList.Add($"--page={targetPageIndex.Value}");
         }
         if (!string.IsNullOrWhiteSpace(searchQuery))
         {
-            args.Add($"--search=\"{searchQuery.Replace("\"", "")}\"");
+            psi.ArgumentList.Add($"--search={searchQuery.Replace("\r", " ").Replace("\n", " ")}");
         }
-
-        Process.Start(new ProcessStartInfo
-        {
-            FileName = exe,
-            Arguments = string.Join(' ', args),
-            WorkingDirectory = Path.GetDirectoryName(exe) ?? Environment.CurrentDirectory,
-            UseShellExecute = true
-        });
+        Process.Start(psi);
 
         return (true, $"Launched Uranium Docs with {validPaths.Length} PDF(s)");
     }
@@ -199,13 +236,14 @@ public sealed class IpcBridgeService : IDisposable
             return (false, "Hydrogen.exe not found. Build Hydrogen or run Setup-Desktop.ps1.");
         }
 
-        Process.Start(new ProcessStartInfo
+        var psi = new ProcessStartInfo
         {
             FileName = exe,
-            Arguments = $"\"{folder}\"",
             WorkingDirectory = Path.GetDirectoryName(exe) ?? Environment.CurrentDirectory,
-            UseShellExecute = true
-        });
+            UseShellExecute = false
+        };
+        psi.ArgumentList.Add(folder);
+        Process.Start(psi);
 
         return (true, "Launched Hydrogen to PDF folder");
     }
@@ -259,10 +297,19 @@ public sealed class IpcBridgeService : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        try { _serverCts?.Cancel(); } catch { }
-        _serverCts?.Dispose();
-        _serverCts = null;
+        CancellationTokenSource? cts;
+        Task? task;
+        lock (_lifecycleLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            cts = _serverCts;
+            task = _serverTask;
+            _serverCts = null;
+            _serverTask = null;
+        }
+        try { cts?.Cancel(); } catch { }
+        try { task?.Wait(TimeSpan.FromMilliseconds(500)); } catch { }
+        cts?.Dispose();
     }
 }

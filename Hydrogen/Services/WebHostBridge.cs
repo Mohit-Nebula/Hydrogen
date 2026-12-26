@@ -19,9 +19,22 @@ namespace Hydrogen.Services;
 /// Handles JSON-RPC calls from the WebView2 frontend (hydrogen.html) and dispatches
 /// them to real Windows OS / Hydrogen.Core services (FileSystem, RAM Governor, Auto-Watch, SQLite).
 /// </summary>
-public sealed class WebHostBridge
+public sealed class WebHostBridge : IDisposable
 {
     public const int MaxPinnedFolders = 8;
+    private const int MaxUploadBase64Chars = 35_000_000; // ~25 MB binary
+    private const int MaxSettingsJsonChars = 512 * 1024;
+
+    private static readonly HashSet<string> DangerousExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".exe", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse",
+        ".wsh", ".wsf", ".hta", ".lnk", ".reg", ".msi", ".msp", ".scr", ".com", ".pif"
+    };
+
+    private static readonly HashSet<string> AllowedImageSaveExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".avif", ".ico"
+    };
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -45,10 +58,18 @@ public sealed class WebHostBridge
     private readonly RamGovernorService _ramGovernor;
     private readonly UndoService _undoService;
     private readonly AutoWatchService _autoWatch;
+    private readonly SpotlightSearchService _spotlight;
+    private readonly DuplicateFinderService _duplicateFinder;
+    private readonly PdfContentIndexService _pdfIndex;
+    private readonly PdfFileAssociationService _pdfAssoc = new();
     private readonly AppSettings _settings;
     private readonly Action<string> _postJsonEvent;
     private readonly SystemMonitorService _systemMonitor = new();
 
+    private readonly object _settingsLock = new();
+    private readonly object _seedLock = new();
+    private readonly object _dupesLock = new();
+    private CancellationTokenSource? _dupesCts;
     private int _simCounter;
     private readonly object _pdfCacheLock = new();
     private List<FileItem>? _universalPdfCache;
@@ -56,6 +77,7 @@ public sealed class WebHostBridge
     private readonly object _countsCacheLock = new();
     private object? _cachedCounts;
     private DateTime _cachedCountsUtc = DateTime.MinValue;
+    private bool _disposed;
 
     public WebHostBridge(
         Window window,
@@ -65,6 +87,9 @@ public sealed class WebHostBridge
         RamGovernorService ramGovernor,
         UndoService undoService,
         AutoWatchService autoWatch,
+        SpotlightSearchService spotlight,
+        DuplicateFinderService duplicateFinder,
+        PdfContentIndexService pdfIndex,
         AppSettings settings,
         Action<string> postJsonEvent)
     {
@@ -75,8 +100,43 @@ public sealed class WebHostBridge
         _ramGovernor = ramGovernor;
         _undoService = undoService;
         _autoWatch = autoWatch;
+        _spotlight = spotlight;
+        _duplicateFinder = duplicateFinder;
+        _pdfIndex = pdfIndex;
         _settings = settings;
         _postJsonEvent = postJsonEvent;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        CancelDuplicateScan();
+    }
+
+    private void CancelDuplicateScan()
+    {
+        lock (_dupesLock)
+        {
+            try { _dupesCts?.Cancel(); } catch { }
+            _dupesCts?.Dispose();
+            _dupesCts = null;
+        }
+    }
+
+    private static bool IsRecycleBinPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        return path.Contains(@"\$Recycle.Bin\", StringComparison.OrdinalIgnoreCase) ||
+               path.StartsWith(@"::{645FF040-5081-101B-9F08-00AA002F954E}", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private string GetSettingsKeyForPhase(string? phase)
+    {
+        string target = phase ?? ((_window as MainWindow)?.ActiveUiPhase ?? "v2-classic");
+        return string.Equals(target, "v3-beta", StringComparison.OrdinalIgnoreCase)
+            ? "WebUiState_v3beta"
+            : "WebUiState";
     }
 
     public string StudyVaultRoot => _database.DefaultStudyVaultRoot;
@@ -198,8 +258,16 @@ public sealed class WebHostBridge
                         if (_window.AppWindow.Presenter is OverlappedPresenter p)
                         {
                             p.SetBorderAndTitleBar(hasBorder: true, hasTitleBar: false);
-                            if (mode.Equals("windowed", StringComparison.OrdinalIgnoreCase)) p.Restore();
-                            else p.Maximize();
+                            if (mode.Equals("windowed", StringComparison.OrdinalIgnoreCase))
+                            {
+                                p.Restore();
+                                (_window as MainWindow)?.SetWasMaximizedBeforeFullscreen(false);
+                            }
+                            else
+                            {
+                                p.Maximize();
+                                (_window as MainWindow)?.SetWasMaximizedBeforeFullscreen(true);
+                            }
                         }
                     }
                     bool isF = _window.AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
@@ -235,9 +303,23 @@ public sealed class WebHostBridge
                     };
                 }).ConfigureAwait(false);
 
-            // Bootstrap
+            // Bootstrap & Phase Switching
             case "app.bootstrap":
-                return await Task.Run(BuildBootstrapPayload).ConfigureAwait(false);
+                return await Task.Run(() => BuildBootstrapPayload(GetString(args, "phase"))).ConfigureAwait(false);
+
+            case "app.getVersionInfo":
+                return BuildVersionInfoPayload();
+
+            case "app.setUiPhase":
+            {
+                string phase = GetString(args, "phase") ?? "v2-classic";
+                if (_window is MainWindow mainWin)
+                {
+                    await mainWin.SwitchUiPhaseAsync(phase).ConfigureAwait(false);
+                    return BuildVersionInfoPayload();
+                }
+                return new { ok = false, message = "Host window unavailable." };
+            }
 
             // File System & Drives
             case "fs.getDrives":
@@ -252,6 +334,13 @@ public sealed class WebHostBridge
                 var excludedFolders = GetStringArray(args, "excludedFolders");
                 bool forceRefresh = GetBool(args, "forceRefresh") ?? false;
                 bool skipCounts = GetBool(args, "skipCounts") ?? false;
+                if (_window is MainWindow watchWin)
+                {
+                    string? targetWatch = !string.IsNullOrWhiteSpace(path) && Directory.Exists(path)
+                        ? path
+                        : (!string.IsNullOrWhiteSpace(activePath) && Directory.Exists(activePath) ? activePath : null);
+                    watchWin.WatchActiveFolder(targetWatch);
+                }
                 return await Task.Run(() => ListItemsPayload(path, nav, includeSubfolders, activePath, excludedFolders, forceRefresh, skipCounts)).ConfigureAwait(false);
             }
 
@@ -378,16 +467,158 @@ public sealed class WebHostBridge
             case "fs.toggleTag":
             {
                 string path = GetString(args, "path") ?? throw new ArgumentException("Missing path");
-                string tagName = GetString(args, "tagName") ?? "Starred";
-                string colorHex = GetString(args, "colorHex") ?? "#F59E0B";
+                string tagName = (GetString(args, "tagName") ?? "Starred").Trim();
+                if (tagName.Length == 0 || tagName.Length > 40) throw new ArgumentException("Invalid tag name.");
+                string colorHex = (GetString(args, "colorHex") ?? "#F59E0B").Trim();
+                if (colorHex.Length > 16 || !colorHex.StartsWith('#')) colorHex = "#F59E0B";
                 return await Task.Run(() =>
                 {
                     _database.ToggleFileTag(path, tagName, colorHex);
                     var tags = _database.GetTagsForFile(path);
                     bool hasTag = tags.Any(t => t.TagName.Equals(tagName, StringComparison.OrdinalIgnoreCase));
-                    return (object)new { active = hasTag };
+                    return (object)new
+                    {
+                        active = hasTag,
+                        tags = tags.Select(t => new { name = t.TagName, color = t.ColorHex }).ToList()
+                    };
                 }).ConfigureAwait(false);
             }
+
+            case "fs.getTags":
+            {
+                string path = GetString(args, "path") ?? throw new ArgumentException("Missing path");
+                return await Task.Run(() =>
+                {
+                    var tags = _database.GetTagsForFile(path);
+                    return (object)new
+                    {
+                        tags = tags.Select(t => new { name = t.TagName, color = t.ColorHex }).ToList()
+                    };
+                }).ConfigureAwait(false);
+            }
+
+            case "fs.undo":
+            {
+                var (ok, message) = await Task.Run(() => _undoService.UndoLast()).ConfigureAwait(false);
+                if (ok) InvalidateUniversalPdfCache();
+                return new
+                {
+                    ok,
+                    message,
+                    canUndo = _undoService.CanUndo,
+                    nextDescription = _undoService.PeekDescription
+                };
+            }
+
+            case "fs.canUndo":
+                return new
+                {
+                    canUndo = _undoService.CanUndo,
+                    nextDescription = _undoService.PeekDescription
+                };
+
+            case "fs.batchRename":
+            {
+                var items = new List<(string Path, string NewName)>();
+                if (args.ValueKind == JsonValueKind.Object && args.TryGetProperty("items", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var el in arr.EnumerateArray())
+                    {
+                        string? p = GetString(el, "path");
+                        string? nn = GetString(el, "newName");
+                        if (!string.IsNullOrWhiteSpace(p) && !string.IsNullOrWhiteSpace(nn))
+                        {
+                            items.Add((p, nn));
+                        }
+                    }
+                }
+                return await Task.Run(() => BatchRenamePayload(items)).ConfigureAwait(false);
+            }
+
+            case "fs.openInUranium":
+            {
+                string path = GetString(args, "path") ?? throw new ArgumentException("Missing path");
+                int? pageIndex = GetInt(args, "pageIndex");
+                string? searchQuery = GetString(args, "searchQuery");
+                var (ok, msg) = await IpcBridgeService.OpenInUraniumDocsAsync(new[] { path }, pageIndex, searchQuery).ConfigureAwait(false);
+                return new { ok, message = msg };
+            }
+
+            // Duplicate & Heavy File Finder (3-stage full SHA-256)
+            case "dupes.scan":
+            {
+                var folders = GetStringArray(args, "folders");
+                if (folders.Count == 0)
+                {
+                    if (Directory.Exists(StudyVaultRoot)) folders.Add(StudyVaultRoot);
+                    if (Directory.Exists(DownloadsFolderPath)) folders.Add(DownloadsFolderPath);
+                }
+                return await RunDuplicateScanAsync(folders).ConfigureAwait(false);
+            }
+
+            case "dupes.cancel":
+                CancelDuplicateScan();
+                return new { ok = true };
+
+            // Full-Text PDF Content Search (SQLite FTS5)
+            case "pdfIndex.search":
+            {
+                string query = GetString(args, "query") ?? string.Empty;
+                int limit = Math.Clamp(GetInt(args, "limit") ?? 50, 1, 200);
+                return await Task.Run(() =>
+                {
+                    var results = _database.QueryPdfContentIndex(query, limit);
+                    var (files, pages) = _database.GetPdfContentIndexStats();
+                    return (object)new
+                    {
+                        results = results.Select(r => new
+                        {
+                            filePath = r.FilePath,
+                            fileName = r.FileName,
+                            pageIndex = r.PageIndex,
+                            pageNumber = r.PageIndex + 1,
+                            pageCount = r.PageCount,
+                            snippet = r.Snippet
+                        }).ToList(),
+                        indexedFiles = files,
+                        indexedPages = pages
+                    };
+                }).ConfigureAwait(false);
+            }
+
+            case "pdfIndex.enqueueFolder":
+            {
+                string folder = GetString(args, "folderPath") ?? StudyVaultRoot;
+                if (!Directory.Exists(folder))
+                {
+                    return new { ok = false, queued = 0, message = "Folder not found." };
+                }
+                int queued = await _pdfIndex.EnqueueFolderAsync(folder, recursive: true).ConfigureAwait(false);
+                return new { ok = true, queued, message = $"Queued {queued} PDF(s) for offline full-text indexing." };
+            }
+
+            case "pdfIndex.stats":
+                return await Task.Run(() =>
+                {
+                    var (files, pages) = _database.GetPdfContentIndexStats();
+                    return (object)new { indexedFiles = files, indexedPages = pages };
+                }).ConfigureAwait(false);
+
+            // Uranium Docs Default PDF Association
+            case "pdfAssoc.status":
+                return await Task.Run(() => (object)new
+                {
+                    isRegistered = _pdfAssoc.IsRegistered(),
+                    isDefault = _pdfAssoc.IsWindowsDefaultPdfHandler()
+                }).ConfigureAwait(false);
+
+            case "pdfAssoc.setDefault":
+                return await Task.Run(() =>
+                {
+                    var (ok, msg) = _pdfAssoc.Register();
+                    if (ok) _pdfAssoc.OpenWindowsDefaultApps();
+                    return (object)new { ok, message = msg, isRegistered = _pdfAssoc.IsRegistered() };
+                }).ConfigureAwait(false);
 
             // Pinned Folders (Enforces 8-folder max limit)
             case "pins.pin":
@@ -413,9 +644,27 @@ public sealed class WebHostBridge
                 return await Task.Run(() => GetPinCandidatesPayload(currentPath)).ConfigureAwait(false);
             }
 
-            // RAM Telemetry & System Health
+            // RAM Telemetry & System Health (all offloaded off UI thread)
             case "ram.getStats":
-                return FormatMemoryStats(_ramGovernor.GetMemoryStats());
+                return await Task.Run(() => FormatMemoryStats(_ramGovernor.GetMemoryStats())).ConfigureAwait(false);
+
+            case "ram.getLimit":
+                return new { limitMb = _ramGovernor.LimitMegabytes, minMb = RamGovernorService.MinRamLimitMegabytes, maxMb = RamGovernorService.MaxRamLimitMegabytes };
+
+            case "ram.setLimit":
+            {
+                int requested = GetInt(args, "limitMb") ?? RamGovernorService.DefaultRamLimitMegabytes;
+                return await Task.Run(() =>
+                {
+                    int applied = _ramGovernor.SetLimitMegabytes(requested);
+                    lock (_settingsLock)
+                    {
+                        _settings.RamLimitMb = applied;
+                        _database.SaveSettings(_settings);
+                    }
+                    return (object)new { ok = true, limitMb = applied };
+                }).ConfigureAwait(false);
+            }
 
             case "ram.optimize":
             {
@@ -431,28 +680,31 @@ public sealed class WebHostBridge
 
             case "system.getHealth":
             {
-                var ram = FormatMemoryStats(_ramGovernor.GetMemoryStats());
-                var battery = _systemMonitor.GetBatteryStats();
-                int procCount;
-                var allProcs = Process.GetProcesses();
-                procCount = allProcs.Length;
-                foreach (var p in allProcs) p.Dispose();
-                return new
+                return await Task.Run(() =>
                 {
-                    ram,
-                    battery = new
+                    var ram = FormatMemoryStats(_ramGovernor.GetMemoryStats());
+                    var battery = _systemMonitor.GetBatteryStats();
+                    int procCount;
+                    var allProcs = Process.GetProcesses();
+                    procCount = allProcs.Length;
+                    foreach (var p in allProcs) p.Dispose();
+                    return (object)new
                     {
-                        hasBattery = battery.HasBattery,
-                        chargePercent = battery.ChargePercent,
-                        isPluggedIn = battery.IsPluggedIn,
-                        isCharging = battery.IsCharging,
-                        isBatterySaverOn = battery.IsBatterySaverOn,
-                        remainingMinutes = battery.RemainingMinutes,
-                        drainRatePctPerHour = battery.DrainRatePercentPerHour,
-                        statusText = battery.StatusText
-                    },
-                    processCount = procCount
-                };
+                        ram,
+                        battery = new
+                        {
+                            hasBattery = battery.HasBattery,
+                            chargePercent = battery.ChargePercent,
+                            isPluggedIn = battery.IsPluggedIn,
+                            isCharging = battery.IsCharging,
+                            isBatterySaverOn = battery.IsBatterySaverOn,
+                            remainingMinutes = battery.RemainingMinutes,
+                            drainRatePctPerHour = battery.DrainRatePercentPerHour,
+                            statusText = battery.StatusText
+                        },
+                        processCount = procCount
+                    };
+                }).ConfigureAwait(false);
             }
 
             case "system.getBackgroundApps":
@@ -464,7 +716,8 @@ public sealed class WebHostBridge
             case "system.killProcess":
             {
                 int pid = GetInt(args, "pid") ?? 0;
-                var (ok, message) = await Task.Run(() => _systemMonitor.TerminateBackgroundProcess(pid)).ConfigureAwait(false);
+                string? expectedName = GetString(args, "name");
+                var (ok, message) = await Task.Run(() => _systemMonitor.TerminateBackgroundProcess(pid, expectedName)).ConfigureAwait(false);
                 return new { ok, message };
             }
 
@@ -475,10 +728,24 @@ public sealed class WebHostBridge
             case "watcher.setActive":
             {
                 bool active = GetBool(args, "active") ?? true;
-                _settings.AutoWatchEnabled = active;
-                _autoWatch.SetEnabled(active);
-                _database.SaveSettings(_settings);
-                return new { active, watcher = await Task.Run(GetWatcherStatePayload).ConfigureAwait(false) };
+                return await Task.Run(() =>
+                {
+                    lock (_settingsLock)
+                    {
+                        _settings.AutoWatchEnabled = active;
+                        _database.SaveSettings(_settings);
+                    }
+                    _autoWatch.SetEnabled(active);
+                    return (object)new { active, watcher = GetWatcherStatePayload() };
+                }).ConfigureAwait(false);
+            }
+
+            case "watcher.testRule":
+            {
+                string fileName = GetString(args, "fileName") ?? string.Empty;
+                string keyword = GetString(args, "keyword") ?? string.Empty;
+                bool matched = AutoWatchService.MatchesKeywordPattern(fileName, keyword);
+                return new { matched, fileName, keyword };
             }
 
             case "watcher.saveRule":
@@ -516,22 +783,31 @@ public sealed class WebHostBridge
             {
                 long id = GetLong(args, "id") ?? 0;
                 bool isEnabled = GetBool(args, "isEnabled") ?? true;
-                if (id > 0) _database.SetAutoWatchRuleEnabled(id, isEnabled);
-                return new { ok = true, watcher = await Task.Run(GetWatcherStatePayload).ConfigureAwait(false) };
+                return await Task.Run(() =>
+                {
+                    if (id > 0) _database.SetAutoWatchRuleEnabled(id, isEnabled);
+                    return (object)new { ok = true, watcher = GetWatcherStatePayload() };
+                }).ConfigureAwait(false);
             }
 
             case "watcher.reorderRules":
             {
                 var orderedIds = GetLongArray(args, "orderedIds");
-                if (orderedIds.Count > 0) _database.UpdateAutoWatchRuleOrder(orderedIds);
-                return new { ok = true, watcher = await Task.Run(GetWatcherStatePayload).ConfigureAwait(false) };
+                return await Task.Run(() =>
+                {
+                    if (orderedIds.Count > 0) _database.UpdateAutoWatchRuleOrder(orderedIds);
+                    return (object)new { ok = true, watcher = GetWatcherStatePayload() };
+                }).ConfigureAwait(false);
             }
 
             case "watcher.deleteRule":
             {
                 long id = GetLong(args, "id") ?? 0;
-                if (id > 0) _database.DeleteAutoWatchRule(id);
-                return new { ok = true, watcher = await Task.Run(GetWatcherStatePayload).ConfigureAwait(false) };
+                return await Task.Run(() =>
+                {
+                    if (id > 0) _database.DeleteAutoWatchRule(id);
+                    return (object)new { ok = true, watcher = GetWatcherStatePayload() };
+                }).ConfigureAwait(false);
             }
 
             case "watcher.undo":
@@ -560,35 +836,44 @@ public sealed class WebHostBridge
             {
                 long id = GetLong(args, "id") ?? 0;
                 bool isEnabled = GetBool(args, "isEnabled") ?? true;
-                if (id > 0)
+                return await Task.Run(() =>
                 {
-                    _database.SetAutoWatchSourceEnabled(id, isEnabled);
-                    _autoWatch.ReloadWatchers();
-                }
-                return new { ok = true, watcher = await Task.Run(GetWatcherStatePayload).ConfigureAwait(false) };
+                    if (id > 0)
+                    {
+                        _database.SetAutoWatchSourceEnabled(id, isEnabled);
+                        _autoWatch.ReloadWatchers();
+                    }
+                    return (object)new { ok = true, watcher = GetWatcherStatePayload() };
+                }).ConfigureAwait(false);
             }
 
             case "watcher.setSourceSubdirs":
             {
                 long id = GetLong(args, "id") ?? 0;
                 bool includeSubdirs = GetBool(args, "includeSubdirectories") ?? false;
-                if (id > 0)
+                return await Task.Run(() =>
                 {
-                    _database.SetAutoWatchSourceSubdirectories(id, includeSubdirs);
-                    _autoWatch.ReloadWatchers();
-                }
-                return new { ok = true, watcher = await Task.Run(GetWatcherStatePayload).ConfigureAwait(false) };
+                    if (id > 0)
+                    {
+                        _database.SetAutoWatchSourceSubdirectories(id, includeSubdirs);
+                        _autoWatch.ReloadWatchers();
+                    }
+                    return (object)new { ok = true, watcher = GetWatcherStatePayload() };
+                }).ConfigureAwait(false);
             }
 
             case "watcher.removeSource":
             {
                 long id = GetLong(args, "id") ?? 0;
-                if (id > 0)
+                return await Task.Run(() =>
                 {
-                    _database.RemoveAutoWatchSource(id);
-                    _autoWatch.ReloadWatchers();
-                }
-                return new { ok = true, watcher = await Task.Run(GetWatcherStatePayload).ConfigureAwait(false) };
+                    if (id > 0)
+                    {
+                        _database.RemoveAutoWatchSource(id);
+                        _autoWatch.ReloadWatchers();
+                    }
+                    return (object)new { ok = true, watcher = GetWatcherStatePayload() };
+                }).ConfigureAwait(false);
             }
 
             case "watcher.pickDestFolder":
@@ -623,30 +908,48 @@ public sealed class WebHostBridge
             // Persisted Web UI Settings
             case "perf.setMode":
             {
-                bool ultraFast = GetBool(args, "ultraFastMode") ?? _settings.UltraFastMode;
-                bool skipThumbs = GetBool(args, "skipThumbnails") ?? _settings.UltraFastSkipThumbnails;
-                _settings.UltraFastMode = ultraFast;
-                _settings.UltraFastSkipThumbnails = skipThumbs;
-                _database.SaveSettings(_settings);
-                if (ultraFast && skipThumbs)
+                bool? ultraFastArg = GetBool(args, "ultraFastMode");
+                bool? skipThumbsArg = GetBool(args, "skipThumbnails");
+                return await Task.Run(() =>
                 {
-                    _thumbnails.ClearCache();
-                    _ = Task.Run(() => _ramGovernor.TrimMemory(evictThumbnailsFraction: 1.0));
-                }
-                return new
-                {
-                    ultraFastMode = _settings.UltraFastMode,
-                    ultraFastSkipThumbnails = _settings.UltraFastSkipThumbnails
-                };
+                    bool ultraFast, skipThumbs;
+                    lock (_settingsLock)
+                    {
+                        _settings.UltraFastMode = ultraFastArg ?? _settings.UltraFastMode;
+                        _settings.UltraFastSkipThumbnails = skipThumbsArg ?? _settings.UltraFastSkipThumbnails;
+                        ultraFast = _settings.UltraFastMode;
+                        skipThumbs = _settings.UltraFastSkipThumbnails;
+                        _database.SaveSettings(_settings);
+                    }
+                    if (ultraFast && skipThumbs)
+                    {
+                        _thumbnails.ClearCache();
+                        _ = Task.Run(() => _ramGovernor.TrimMemory(evictThumbnailsFraction: 1.0));
+                    }
+                    return (object)new
+                    {
+                        ultraFastMode = ultraFast,
+                        ultraFastSkipThumbnails = skipThumbs
+                    };
+                }).ConfigureAwait(false);
             }
 
             case "settings.load":
-                return new { json = _database.GetSetting("WebUiState") };
+            {
+                string key = GetSettingsKeyForPhase(GetString(args, "phase"));
+                return await Task.Run(() => (object)new { json = _database.GetSetting(key) }).ConfigureAwait(false);
+            }
 
             case "settings.save":
             {
                 string json = GetString(args, "json") ?? "{}";
-                _database.SaveSetting("WebUiState", json);
+                if (json.Length > MaxSettingsJsonChars)
+                {
+                    throw new ArgumentException("Settings payload too large.");
+                }
+                using (JsonDocument.Parse(json)) { }
+                string key = GetSettingsKeyForPhase(GetString(args, "phase"));
+                await Task.Run(() => _database.SaveSetting(key, json)).ConfigureAwait(false);
                 return new { ok = true };
             }
 
@@ -699,15 +1002,54 @@ public sealed class WebHostBridge
         }
     }
 
-    private object BuildBootstrapPayload()
+    private object BuildVersionInfoPayload()
     {
-        if (!string.Equals(_database.GetSetting("WebBootSeeded"), "1", StringComparison.Ordinal))
+        var asm = typeof(WebHostBridge).Assembly;
+        string hostVersion = asm.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
+            .FirstOrDefault()?.InformationalVersion?.Split('+')[0]
+            ?? asm.GetName().Version?.ToString(3)
+            ?? "3.0.0-beta.1";
+        string activePhase = (_window as MainWindow)?.ActiveUiPhase ?? "v3-beta";
+        string dbBak = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Hydrogen", "hydrogen.db.v2.bak");
+        return new
         {
-            EnsureCoreStudyFolders();
-            EnsureSeededPinnedFolders();
-            EnsurePhotoAutoWatchRule();
-            _database.SaveSetting("WebBootSeeded", "1");
+            hostVersion,
+            uiPhase = activePhase,
+            availablePhases = new[] { "v2-classic", "v3-beta" },
+            hasV2Backup = File.Exists(dbBak),
+            ramLimitMb = _ramGovernor.LimitMegabytes,
+            capabilities = new[]
+            {
+                "uiPhaseSwitch", "undo", "dupesSha256", "pdfContentSearch",
+                "batchRename", "studyTags", "ruleTester", "liveFolderWatch", "ramLimit"
+            }
+        };
+    }
+
+    private object BuildBootstrapPayload(string? requestedPhase = null)
+    {
+        lock (_seedLock)
+        {
+            if (!string.Equals(_database.GetSetting("WebBootSeeded"), "1", StringComparison.Ordinal))
+            {
+                EnsureCoreStudyFolders();
+                EnsureSeededPinnedFolders();
+                EnsurePhotoAutoWatchRule();
+                _database.SaveSetting("WebBootSeeded", "1");
+            }
         }
+
+        string activePhase = !string.IsNullOrWhiteSpace(requestedPhase)
+            ? requestedPhase
+            : ((_window as MainWindow)?.ActiveUiPhase ?? "v2-classic");
+        bool isV3 = string.Equals(activePhase, "v3-beta", StringComparison.OrdinalIgnoreCase);
+
+        string? uiStateJson = isV3
+            ? (_database.GetSetting("WebUiState_v3beta") ?? _database.GetSetting("WebUiState"))
+            : _database.GetSetting("WebUiState");
 
         var pinned = GetPinnedFoldersPayload();
         var drives = GetDrivesPayload();
@@ -729,14 +1071,16 @@ public sealed class WebHostBridge
             };
         }
 
-        // Compute heavy directory/Recycle Bin counts and WMI battery stats off the critical startup path
+        // Compute heavy directory/Recycle Bin counts and power status off the critical startup path
         _ = Task.Run(() =>
         {
             try
             {
+                bool ultraFast;
+                lock (_settingsLock) { ultraFast = _settings.UltraFastMode; }
                 var freshCounts = GetSidebarCounts();
-                var organizedTree = BuildOrganizedTreePayload();
-                BatteryStats? battery = _settings.UltraFastMode ? null : _systemMonitor.GetBatteryStats();
+                var organizedTree = ultraFast ? null : BuildOrganizedTreePayload();
+                BatteryStats? battery = ultraFast ? null : _systemMonitor.GetBatteryStats();
                 PostEvent("bootstrapDetails", new
                 {
                     counts = freshCounts,
@@ -763,6 +1107,7 @@ public sealed class WebHostBridge
         return new
         {
             machineName = Environment.MachineName,
+            versionInfo = BuildVersionInfoPayload(),
             studyVaultRoot = StudyVaultRoot,
             screenshotsPath = ScreenshotsFolderPath,
             picturesPath = PicturesFolderPath,
@@ -775,6 +1120,8 @@ public sealed class WebHostBridge
             counts = countsSnapshot,
             watcher,
             ram,
+            ramLimitMb = _ramGovernor.LimitMegabytes,
+            canUndo = _undoService.CanUndo,
             ultraFastMode = _settings.UltraFastMode,
             ultraFastSkipThumbnails = _settings.UltraFastSkipThumbnails,
             battery = new
@@ -788,7 +1135,7 @@ public sealed class WebHostBridge
                 drainRatePctPerHour = 0.0,
                 statusText = "Checking battery..."
             },
-            uiStateJson = _database.GetSetting("WebUiState")
+            uiStateJson
         };
     }
 
@@ -1280,7 +1627,15 @@ public sealed class WebHostBridge
                 items = mapped,
                 folderCount = 1,
                 availableSubfolders = Array.Empty<object>(),
-                counts = GetSidebarCounts(),
+                counts = new
+                {
+                    photos = 0,
+                    screenshots = 0,
+                    pdfs = 0,
+                    inbox = 0,
+                    starred = 0,
+                    trash = rbItems.Count
+                },
                 pinnedFolders = GetPinnedFoldersPayload()
             };
         }
@@ -2015,7 +2370,9 @@ public sealed class WebHostBridge
             string? res = null;
             if (!item.IsDirectory)
             {
-                long ver = item.LastModifiedLocal.Ticks;
+                long ver = item.LastModifiedLocal != default
+                    ? item.LastModifiedLocal.ToUniversalTime().Ticks
+                    : 0;
                 string encoded = Uri.EscapeDataString(item.FullPath);
                 if (item.Kind == FileEntryKind.Image)
                 {
@@ -2087,6 +2444,7 @@ public sealed class WebHostBridge
                 starred = isStarred,
                 trashed = false,
                 revised = isRevised,
+                tags = tags?.Select(t => new { name = t.TagName, color = t.ColorHex }).ToList(),
                 icon,
                 accent,
                 imgUrl,
@@ -2106,10 +2464,10 @@ public sealed class WebHostBridge
             Directory.CreateDirectory(parentPath);
         }
 
-        var trimmed = name.Trim();
-        if (string.IsNullOrWhiteSpace(trimmed))
+        string raw = string.IsNullOrWhiteSpace(name) ? "New folder" : name.Trim();
+        if (!FileSystemService.IsSafeSingleName(raw, out var trimmed))
         {
-            trimmed = "New folder";
+            throw new ArgumentException("Folder name is invalid or contains disallowed path characters.");
         }
 
         var createdPath = _fileSystem.CreateNewFolder(parentPath, trimmed);
@@ -2120,6 +2478,97 @@ public sealed class WebHostBridge
         };
     }
 
+    private object BatchRenamePayload(List<(string Path, string NewName)> items)
+    {
+        var renamed = new List<object>();
+        var errors = new List<string>();
+        foreach (var (oldPath, newName) in items)
+        {
+            if (string.IsNullOrWhiteSpace(oldPath) || string.IsNullOrWhiteSpace(newName)) continue;
+            try
+            {
+                var updated = _fileSystem.RenameItem(oldPath, newName);
+                _database.UpdateTagAndNotePath(oldPath, updated);
+                _database.UpdatePinnedFolderPath(oldPath, updated);
+                _undoService.Record(new UndoableOperation(
+                    Description: $"Rename {Path.GetFileName(oldPath)}",
+                    CurrentPath: updated,
+                    PreviousPath: oldPath));
+                renamed.Add(new { oldPath, newPath = updated, name = Path.GetFileName(updated) });
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"{Path.GetFileName(oldPath)}: {ex.Message}");
+            }
+        }
+        if (renamed.Count > 0) InvalidateUniversalPdfCache();
+        return new { ok = errors.Count == 0, renamedCount = renamed.Count, renamed, errors, canUndo = _undoService.CanUndo };
+    }
+
+    private async Task<object> RunDuplicateScanAsync(List<string> folders)
+    {
+        CancelDuplicateScan();
+        CancellationTokenSource cts;
+        lock (_dupesLock)
+        {
+            cts = new CancellationTokenSource();
+            _dupesCts = cts;
+        }
+        try
+        {
+            var result = await _duplicateFinder.ScanFoldersAsync(folders, null, cts.Token).ConfigureAwait(false);
+            long reclaimable = result.DuplicateGroups.Sum(g => g.SizeBytes * Math.Max(0, g.Files.Count - 1));
+            return new
+            {
+                ok = true,
+                scannedFiles = result.ScannedFiles,
+                reclaimableBytes = reclaimable,
+                reclaimableDisplay = FileSystemService.FormatBytesCompact(reclaimable),
+                groups = result.DuplicateGroups.Select(g => new
+                {
+                    hash = g.PartialHash,
+                    sizeBytes = g.SizeBytes,
+                    sizeDisplay = g.SizeDisplay,
+                    wastedBytes = g.SizeBytes * Math.Max(0, g.Files.Count - 1),
+                    wastedDisplay = FileSystemService.FormatBytesCompact(g.SizeBytes * Math.Max(0, g.Files.Count - 1)),
+                    files = g.Files.Select(f => new
+                    {
+                        fullPath = f.FullPath,
+                        name = f.Name,
+                        directory = f.Directory,
+                        sizeBytes = f.SizeBytes,
+                        sizeDisplay = f.SizeDisplay,
+                        lastModified = f.LastModified.ToString("d MMM yyyy")
+                    }).ToList()
+                }).ToList(),
+                heavyFiles = result.HeavyFiles.Select(h => new
+                {
+                    fullPath = h.FullPath,
+                    name = h.Name,
+                    directory = h.Directory,
+                    sizeBytes = h.SizeBytes,
+                    sizeDisplay = h.SizeDisplay,
+                    lastModified = h.LastModified.ToString("d MMM yyyy")
+                }).ToList()
+            };
+        }
+        catch (OperationCanceledException)
+        {
+            return new { ok = false, cancelled = true, message = "Duplicate scan cancelled." };
+        }
+        finally
+        {
+            lock (_dupesLock)
+            {
+                if (ReferenceEquals(_dupesCts, cts))
+                {
+                    _dupesCts = null;
+                }
+            }
+            cts.Dispose();
+        }
+    }
+
     private object MoveItemsPayload(List<string> sourcePaths, string destDir)
     {
         if (!Directory.Exists(destDir))
@@ -2128,33 +2577,46 @@ public sealed class WebHostBridge
         }
 
         var moved = new List<object>();
+        var errors = new List<string>();
+        var normDest = NormalizePath(destDir);
         foreach (var src in sourcePaths)
         {
             if (string.IsNullOrWhiteSpace(src)) continue;
             var normSrc = NormalizePath(src);
-            var normDest = NormalizePath(destDir);
             if (normSrc.Equals(normDest, StringComparison.OrdinalIgnoreCase)) continue;
             var currentParent = NormalizePath(Path.GetDirectoryName(normSrc) ?? string.Empty);
             if (currentParent.Equals(normDest, StringComparison.OrdinalIgnoreCase)) continue;
 
-            var newPath = _fileSystem.MoveItemSafe(src, destDir);
-            _database.UpdateTagAndNotePath(src, newPath);
-            _database.UpdatePinnedFolderPath(src, newPath);
-            _undoService.Record(new UndoableOperation(
-                Description: $"Move {Path.GetFileName(src)}",
-                CurrentPath: newPath,
-                PreviousPath: src));
-            moved.Add(new { oldPath = src, newPath, name = Path.GetFileName(newPath) });
+            try
+            {
+                var newPath = _fileSystem.MoveItemSafe(src, destDir);
+                _database.UpdateTagAndNotePath(src, newPath);
+                _database.UpdatePinnedFolderPath(src, newPath);
+                _undoService.Record(new UndoableOperation(
+                    Description: $"Move {Path.GetFileName(src)}",
+                    CurrentPath: newPath,
+                    PreviousPath: src));
+                moved.Add(new { oldPath = src, newPath, name = Path.GetFileName(newPath) });
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"{Path.GetFileName(src)}: {ex.Message}");
+            }
         }
 
         if (moved.Count > 0) InvalidateUniversalPdfCache();
 
+        string destLabel = Path.GetFileName(normDest);
+        if (string.IsNullOrWhiteSpace(destLabel)) destLabel = normDest;
+
         return new
         {
-            ok = true,
+            ok = errors.Count == 0,
             movedCount = moved.Count,
-            destFolder = Path.GetFileName(NormalizePath(destDir)),
+            destFolder = destLabel,
             moved,
+            errors,
+            canUndo = _undoService.CanUndo,
             counts = GetSidebarCounts(),
             pinnedFolders = GetPinnedFoldersPayload()
         };
@@ -2173,22 +2635,31 @@ public sealed class WebHostBridge
         }
         else if (target == FileSystemVirtualPaths.ThisPC)
         {
-            Process.Start(new ProcessStartInfo("explorer.exe", "shell:MyComputerFolder") { UseShellExecute = true });
+            var myComp = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
+            myComp.ArgumentList.Add("shell:MyComputerFolder");
+            Process.Start(myComp);
             return new { ok = true };
         }
 
+        if (target.Contains('"') || target.Contains('\0'))
+        {
+            throw new ArgumentException("Invalid path.");
+        }
+
+        var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
         if (File.Exists(target))
         {
-            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{target}\"") { UseShellExecute = true });
+            psi.ArgumentList.Add($"/select,{Path.GetFullPath(target)}");
         }
         else if (Directory.Exists(target))
         {
-            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{target}\"") { UseShellExecute = true });
+            psi.ArgumentList.Add(Path.GetFullPath(target));
         }
         else
         {
-            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{StudyVaultRoot}\"") { UseShellExecute = true });
+            psi.ArgumentList.Add(StudyVaultRoot);
         }
+        Process.Start(psi);
 
         return new { ok = true, path = target };
     }
@@ -2214,10 +2685,27 @@ public sealed class WebHostBridge
 
     private object DeletePayload(string path, bool permanent)
     {
+        if (FileSystemService.IsProtectedSystemPath(path))
+        {
+            return new
+            {
+                ok = false,
+                message = "Refused to delete a protected system or application path.",
+                counts = GetSidebarCounts(),
+                pinnedFolders = GetPinnedFoldersPayload()
+            };
+        }
+
         bool ok;
-        if (permanent || path.Contains("$Recycle.Bin", StringComparison.OrdinalIgnoreCase))
+        bool isPermanent = permanent || IsRecycleBinPath(path);
+        if (isPermanent)
         {
             ok = _fileSystem.DeletePermanently(path);
+            if (ok)
+            {
+                _database.DeleteMetadataForPath(path);
+                _database.RemovePinnedFolder(path);
+            }
         }
         else
         {
@@ -2358,21 +2846,40 @@ public sealed class WebHostBridge
 
     private async Task<object> OpenExternalAsync(string path)
     {
-        if (File.Exists(path) && path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
-            var (ok, msg) = await IpcBridgeService.OpenInUraniumDocsAsync(new[] { path }).ConfigureAwait(false);
+            return new { ok = false, message = "File not found." };
+        }
+        string full = Path.GetFullPath(path);
+        string ext = Path.GetExtension(full);
+        if (DangerousExtensions.Contains(ext))
+        {
+            return new { ok = false, message = $"Blocked launching executable/script type '{ext}' from inside Hydrogen for safety. Use 'Show in Explorer' instead." };
+        }
+
+        if (ext.Equals(".pdf", StringComparison.OrdinalIgnoreCase))
+        {
+            var (ok, msg) = await IpcBridgeService.OpenInUraniumDocsAsync(new[] { full }).ConfigureAwait(false);
             if (ok)
             {
                 return new { ok = true, message = msg };
             }
         }
 
-        _fileSystem.OpenWithDefaultApp(path);
-        return new { ok = true, message = $"Opened {Path.GetFileName(path)}" };
+        _fileSystem.OpenWithDefaultApp(full);
+        return new { ok = true, message = $"Opened {Path.GetFileName(full)}" };
     }
 
     private object SaveUploadPayload(string destDir, string fileName, string base64)
     {
+        if (base64.Length > MaxUploadBase64Chars)
+        {
+            throw new InvalidOperationException("Uploaded file exceeds the 25 MB safety limit.");
+        }
+        if (FileSystemService.IsProtectedSystemPath(destDir))
+        {
+            throw new UnauthorizedAccessException("Cannot upload files into a protected system folder.");
+        }
         if (!Directory.Exists(destDir))
         {
             Directory.CreateDirectory(destDir);
@@ -2383,9 +2890,14 @@ public sealed class WebHostBridge
         {
             cleanName = cleanName.Replace(c, '_');
         }
-        if (string.IsNullOrWhiteSpace(cleanName))
+        if (!FileSystemService.IsSafeSingleName(cleanName, out cleanName))
         {
             cleanName = "uploaded_file.bin";
+        }
+        string ext = Path.GetExtension(cleanName);
+        if (DangerousExtensions.Contains(ext))
+        {
+            throw new UnauthorizedAccessException($"Uploading '{ext}' files is blocked for safety.");
         }
 
         var targetPath = FileSystemService.GetCollisionSafePath(destDir, cleanName);
@@ -2400,36 +2912,41 @@ public sealed class WebHostBridge
         {
             path = targetPath,
             name = Path.GetFileName(targetPath),
-            destFolder = Path.GetFileName(destDir)
+            destFolder = Path.GetFileName(NormalizePath(destDir)) is { Length: > 0 } leaf ? leaf : destDir
         };
     }
 
     private async Task<object> SaveAsPhotoAsync(string sourcePath)
     {
-        if (!File.Exists(sourcePath))
+        if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath))
         {
             return new { ok = false, message = "Source image not found." };
         }
+        string ext = Path.GetExtension(sourcePath).ToLowerInvariant();
+        if (!AllowedImageSaveExtensions.Contains(ext))
+        {
+            return new { ok = false, message = "Only supported image files can be exported with Save As." };
+        }
 
-        return await RunOnUiThreadAsync(async () =>
+        string? pickedDest = await RunOnUiThreadAsync(async () =>
         {
             var picker = new FileSavePicker();
             InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(_window));
             picker.SuggestedStartLocation = PickerLocationId.PicturesLibrary;
             picker.SuggestedFileName = Path.GetFileNameWithoutExtension(sourcePath);
-            string ext = Path.GetExtension(sourcePath);
-            if (string.IsNullOrWhiteSpace(ext)) ext = ".png";
             picker.FileTypeChoices.Add("Image", new List<string> { ext });
 
             var file = await picker.PickSaveFileAsync();
-            if (file is null)
-            {
-                return (object)new { ok = false, cancelled = true };
-            }
-
-            File.Copy(sourcePath, file.Path, overwrite: true);
-            return (object)new { ok = true, savedPath = file.Path };
+            return file?.Path;
         }).ConfigureAwait(false);
+
+        if (string.IsNullOrWhiteSpace(pickedDest))
+        {
+            return new { ok = false, cancelled = true };
+        }
+
+        await Task.Run(() => File.Copy(sourcePath, pickedDest, overwrite: true)).ConfigureAwait(false);
+        return new { ok = true, savedPath = pickedDest };
     }
 
     private object PinFolderPayload(string path, string? name)
@@ -2439,17 +2956,17 @@ public sealed class WebHostBridge
             return new { ok = false, message = "Folder does not exist on disk." };
         }
 
-        var current = GetPinnedFoldersPayload();
+        var allDbPins = _database.GetPinnedFolders();
         string norm = NormalizePath(path);
-        if (current.Count >= MaxPinnedFolders &&
-            !_database.GetPinnedFolders().Any(p => NormalizePath(p.Path).Equals(norm, StringComparison.OrdinalIgnoreCase)))
+        if (allDbPins.Count >= MaxPinnedFolders &&
+            !allDbPins.Any(p => NormalizePath(p.Path).Equals(norm, StringComparison.OrdinalIgnoreCase)))
         {
             return new
             {
                 ok = false,
                 limitReached = true,
-                message = $"Quick Access limit reached ({MaxPinnedFolders}/{MaxPinnedFolders}). Unpin a folder first.",
-                pinned = current
+                message = $"Quick Access limit reached ({allDbPins.Count}/{MaxPinnedFolders}). Unpin a folder first (some may be on disconnected drives).",
+                pinned = GetPinnedFoldersPayload()
             };
         }
 
@@ -2700,7 +3217,7 @@ public sealed class WebHostBridge
             ("Hydrogen_Sample_Screenshot.png", "")
         };
 
-        var pick = samples[_simCounter++ % samples.Length];
+        var pick = samples[(Interlocked.Increment(ref _simCounter) - 1) % samples.Length];
         string target = FileSystemService.GetCollisionSafePath(targetFolder, pick.Item1);
 
         try
@@ -2715,11 +3232,14 @@ public sealed class WebHostBridge
             WriteSampleFile(target, pick.Item1, pick.Item2);
         }
 
-        if (!_settings.AutoWatchEnabled)
+        lock (_settingsLock)
         {
-            _settings.AutoWatchEnabled = true;
-            _autoWatch.SetEnabled(true);
-            _database.SaveSettings(_settings);
+            if (!_settings.AutoWatchEnabled)
+            {
+                _settings.AutoWatchEnabled = true;
+                _autoWatch.SetEnabled(true);
+                _database.SaveSettings(_settings);
+            }
         }
 
         return new

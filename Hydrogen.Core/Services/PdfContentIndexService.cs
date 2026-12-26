@@ -12,7 +12,10 @@ namespace Hydrogen.Core.Services;
 /// </summary>
 public sealed class PdfContentIndexService : IDisposable
 {
-    private const int CloudPlaceholderMask = NativeMethods.FILE_ATTRIBUTE_OFFLINE | NativeMethods.FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+    private const int CloudPlaceholderMask =
+        NativeMethods.FILE_ATTRIBUTE_OFFLINE |
+        NativeMethods.FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS |
+        NativeMethods.FILE_ATTRIBUTE_RECALL_ON_OPEN;
 
     private readonly DatabaseService _database;
     private readonly SemaphoreSlim _workerGate = new(1, 1);
@@ -21,7 +24,8 @@ public sealed class PdfContentIndexService : IDisposable
     private readonly CancellationTokenSource _lifetimeCts = new();
     private int _isDraining;
     private int _libraryReleased;
-    private bool _disposed;
+    private int _disposedFlag;
+    private bool _disposed => Volatile.Read(ref _disposedFlag) != 0;
 
     public PdfContentIndexService(DatabaseService database)
     {
@@ -36,7 +40,8 @@ public sealed class PdfContentIndexService : IDisposable
         if (_disposed || string.IsNullOrWhiteSpace(pdfPath)) return;
         if (!pdfPath.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) return;
 
-        string fullPath = Path.GetFullPath(pdfPath);
+        string fullPath;
+        try { fullPath = Path.GetFullPath(pdfPath); } catch { return; }
         if (_queuedSet.TryAdd(fullPath, 0))
         {
             _queue.Enqueue((fullPath, force));
@@ -280,8 +285,7 @@ public sealed class PdfContentIndexService : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposedFlag, 1) != 0) return;
         try { _lifetimeCts.Cancel(); } catch { }
         // Only release native PDFium library immediately if no background drain is active.
         // If draining, DrainQueueAsync's finally block releases it safely after closing handles.

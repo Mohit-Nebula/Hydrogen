@@ -13,8 +13,11 @@ public partial class App : Application
     private Mutex? _singleInstanceMutex;
     private IpcBridgeService? _ipcServer;
     private DispatcherQueue? _uiDispatcher;
+    private PdfContentIndexService? _pdfIndex;
+    private string? _forcedUiPhase;
     private bool _servicesInitialized;
-    private bool _isShuttingDown;
+    private volatile bool _isShuttingDown;
+    private bool _autoWatchUserChangedDuringBoot;
 
     public DatabaseService Database { get; private set; } = null!;
     public FileSystemService FileSystem { get; private set; } = null!;
@@ -24,12 +27,49 @@ public partial class App : Application
     public AutoWatchService AutoWatch { get; private set; } = null!;
     public SpotlightSearchService Spotlight { get; private set; } = null!;
     public DuplicateFinderService DuplicateFinder { get; private set; } = null!;
-    public PdfContentIndexService PdfIndex { get; private set; } = null!;
+    public PdfContentIndexService PdfIndex => _pdfIndex ??= new PdfContentIndexService(Database);
     public AppSettings Settings { get; private set; } = new();
 
     public App()
     {
         InitializeComponent();
+        UnhandledException += OnXamlUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
+        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+    }
+
+    internal static void LogError(string context, Exception? ex)
+    {
+        try
+        {
+            string dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Hydrogen");
+            Directory.CreateDirectory(dir);
+            string logPath = Path.Combine(dir, "hydrogen_error.log");
+            string entry = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {context}: {ex}{Environment.NewLine}{Environment.NewLine}";
+            File.AppendAllText(logPath, entry);
+        }
+        catch
+        {
+            // Never throw while logging
+        }
+    }
+
+    private void OnXamlUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
+    {
+        LogError("XamlUnhandledException", e.Exception);
+    }
+
+    private void OnDomainUnhandledException(object sender, System.UnhandledExceptionEventArgs e)
+    {
+        LogError("DomainUnhandledException", e.ExceptionObject as Exception);
+    }
+
+    private void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+    {
+        LogError("UnobservedTaskException", e.Exception);
+        e.SetObserved();
     }
 
     private void EnsureServicesInitialized()
@@ -44,11 +84,19 @@ public partial class App : Application
         FileSystem = new FileSystemService();
         Thumbnails = new ShellThumbnailService();
         RamGovernor = new RamGovernorService(Thumbnails);
+        RamGovernor.SetLimitMegabytes(Settings.RamLimitMb);
         Undo = new UndoService(Database, FileSystem);
         AutoWatch = new AutoWatchService(Database, FileSystem, Undo);
+        AutoWatch.EnabledStateChanged += OnAutoWatchEnabledChanged;
         Spotlight = new SpotlightSearchService(Database, FileSystem);
         DuplicateFinder = new DuplicateFinderService();
-        PdfIndex = new PdfContentIndexService(Database);
+        // PdfIndex is lazily initialized on first UI window / search call so headless --background skips native PDFium
+    }
+
+    private void OnAutoWatchEnabledChanged(object? sender, bool enabled)
+    {
+        _autoWatchUserChangedDuringBoot = true;
+        Settings.AutoWatchEnabled = enabled;
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
@@ -59,6 +107,27 @@ public partial class App : Application
             a.Equals("--watch-only", StringComparison.OrdinalIgnoreCase));
         bool isQuitMode = cmdArgs.Any(a =>
             a.Equals("--quit", StringComparison.OrdinalIgnoreCase));
+
+        foreach (var a in cmdArgs)
+        {
+            if (a.StartsWith("--ui-phase=", StringComparison.OrdinalIgnoreCase))
+            {
+                var phaseVal = a["--ui-phase=".Length..].Trim();
+                if (phaseVal.Equals("v2", StringComparison.OrdinalIgnoreCase) ||
+                    phaseVal.Equals("v2-classic", StringComparison.OrdinalIgnoreCase) ||
+                    phaseVal.Equals("classic", StringComparison.OrdinalIgnoreCase))
+                {
+                    _forcedUiPhase = "v2-classic";
+                }
+                else if (phaseVal.Equals("v3", StringComparison.OrdinalIgnoreCase) ||
+                         phaseVal.Equals("v3-beta", StringComparison.OrdinalIgnoreCase) ||
+                         phaseVal.Equals("beta", StringComparison.OrdinalIgnoreCase))
+                {
+                    _forcedUiPhase = "v3-beta";
+                }
+            }
+        }
+
         string? initialFolder = cmdArgs
             .FirstOrDefault(p => !string.IsNullOrWhiteSpace(p) && !p.StartsWith('-') && Directory.Exists(p));
 
@@ -121,7 +190,10 @@ public partial class App : Application
         _ = Task.Run(() =>
         {
             if (_isShuttingDown) return;
-            autoWatch.SetEnabled(autoWatchEnabled);
+            if (!_autoWatchUserChangedDuringBoot)
+            {
+                autoWatch.SetEnabled(autoWatchEnabled);
+            }
             if (_isShuttingDown) return;
             ipc?.StartServer(IpcBridgeService.HydrogenPipeName);
         });
@@ -155,6 +227,10 @@ public partial class App : Application
                 case IpcBridgeService.ActionFocusWindow:
                     EnsureMainWindowShown(null);
                     break;
+
+                case IpcBridgeService.ActionThemeChanged:
+                    // Accepted safely so UraniumDocs theme broadcasts never log unknown-action errors
+                    break;
             }
         });
     }
@@ -165,6 +241,12 @@ public partial class App : Application
         {
             // Refresh settings from DB so latest changes are always reflected
             Settings = Database.LoadSettings();
+            if (!string.IsNullOrWhiteSpace(_forcedUiPhase))
+            {
+                Settings.UiPhase = _forcedUiPhase;
+            }
+            RamGovernor.SetLimitMegabytes(Settings.RamLimitMb);
+
             _mainWindow = new MainWindow(
                 Database,
                 FileSystem,
@@ -210,13 +292,23 @@ public partial class App : Application
         if (_isShuttingDown) return;
         _isShuttingDown = true;
 
-        _ipcServer?.Dispose();
-        _ipcServer = null;
+        if (_ipcServer is not null)
+        {
+            _ipcServer.MessageReceived -= OnIpcMessageReceived;
+            _ipcServer.Dispose();
+            _ipcServer = null;
+        }
 
-        try { _mainWindow?.Close(); } catch { }
-        _mainWindow = null;
+        if (_mainWindow is not null)
+        {
+            _mainWindow.Closed -= OnMainWindowClosed;
+            try { _mainWindow.Close(); } catch { }
+            _mainWindow = null;
+        }
 
-        PdfIndex.Dispose();
+        AutoWatch.EnabledStateChanged -= OnAutoWatchEnabledChanged;
+        _pdfIndex?.Dispose();
+        _pdfIndex = null;
         AutoWatch.Dispose();
         RamGovernor.Dispose();
         Thumbnails.Dispose();
