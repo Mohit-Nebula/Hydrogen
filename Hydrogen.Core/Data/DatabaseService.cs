@@ -510,7 +510,7 @@ public sealed class DatabaseService
                     settings.LastPath = value;
                     break;
                 case KeyHydrogenUiPhase when !string.IsNullOrWhiteSpace(value):
-                    settings.UiPhase = string.Equals(value, "v2-classic", StringComparison.OrdinalIgnoreCase) ? "v2-classic" : "v3-beta";
+                    settings.UiPhase = string.Equals(value, "v2-classic", StringComparison.OrdinalIgnoreCase) ? "v2-classic" : "v3";
                     break;
                 case KeyHydrogenBetaInitialized when bool.TryParse(value, out var betaInit):
                     settings.BetaInitialized = betaInit;
@@ -555,7 +555,7 @@ public sealed class DatabaseService
             UpsertSetting(connection, tx, KeyReadingMode, settings.ReadingMode.ToString(), now);
             UpsertSetting(connection, tx, KeyLastPath, settings.LastPath, now);
             UpsertSetting(connection, tx, KeyHydrogenUiPhase,
-                string.Equals(settings.UiPhase, "v2-classic", StringComparison.OrdinalIgnoreCase) ? "v2-classic" : "v3-beta", now);
+                string.Equals(settings.UiPhase, "v2-classic", StringComparison.OrdinalIgnoreCase) ? "v2-classic" : "v3", now);
             UpsertSetting(connection, tx, KeyHydrogenBetaInitialized, settings.BetaInitialized.ToString(), now);
             UpsertSetting(connection, tx, KeyHydrogenRamLimitMb, Math.Clamp(settings.RamLimitMb, 200, 600).ToString(), now);
 

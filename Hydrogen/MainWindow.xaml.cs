@@ -17,6 +17,7 @@ using Windows.Data.Pdf;
 using Windows.Graphics;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
+using Windows.UI.ViewManagement;
 using WinRT.Interop;
 
 namespace Hydrogen;
@@ -55,9 +56,14 @@ public sealed partial class MainWindow : Window
     private readonly SemaphoreSlim _thumbSemaphore = new(2, 2);
     private readonly object _spotlightDebounceLock = new();
     private Timer? _spotlightDebounceTimer;
+    private readonly object _themeDebounceLock = new();
+    private Timer? _themeDebounceTimer;
+    private UISettings? _uiSettings;
     private uint _webViewBrowserPid;
     private string? _pendingRevealFolder;
     private string _activeUiPhase;
+    private bool? _lastPushedMaximized;
+    private bool? _lastPushedFullscreen;
 
     private volatile bool _webReady;
     private volatile bool _disposed;
@@ -90,7 +96,7 @@ public sealed partial class MainWindow : Window
         _settings = settings.Clone();
         _activeUiPhase = string.Equals(_settings.UiPhase, "v2-classic", StringComparison.OrdinalIgnoreCase)
             ? "v2-classic"
-            : "v3-beta";
+            : "v3";
         _initialFolderPath = initialFolderPath;
         _pendingRevealFolder = !string.IsNullOrWhiteSpace(initialFolderPath) && Directory.Exists(initialFolderPath)
             ? Path.GetFullPath(initialFolderPath)
@@ -162,16 +168,16 @@ public sealed partial class MainWindow : Window
                             string.Equals(phase, "v2", StringComparison.OrdinalIgnoreCase) ||
                             string.Equals(phase, "classic", StringComparison.OrdinalIgnoreCase)
             ? "v2-classic"
-            : "v3-beta";
+            : "v3";
 
-        if (normalized == "v3-beta")
+        if (normalized == "v3")
         {
             EnsureV2BackupsOnce();
         }
 
         _activeUiPhase = normalized;
         _settings.UiPhase = normalized;
-        if (normalized == "v3-beta")
+        if (normalized == "v3")
         {
             _settings.BetaInitialized = true;
         }
@@ -206,7 +212,7 @@ public sealed partial class MainWindow : Window
 
     private string GetPhasePageUri(string phase)
     {
-        if (string.Equals(phase, "v3-beta", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(phase, "v2-classic", StringComparison.OrdinalIgnoreCase))
         {
             string v3Path = Path.Combine(AppContext.BaseDirectory, "Web", "hydrogen-v3.html");
             if (File.Exists(v3Path))
@@ -217,10 +223,128 @@ public sealed partial class MainWindow : Window
         return $"{LocalAppOrigin}hydrogen.html";
     }
 
+    internal object GetWindowsThemeInfo()
+    {
+        bool isDark = true;
+        string accentHex = "#4cc2ff";
+        string accentHoverHex = "#70d0ff";
+        string accentLightHex = "#0067c0";
+        string accentLightHoverHex = "#1876cc";
+        try
+        {
+            var ui = _uiSettings ?? new UISettings();
+            var bg = ui.GetColorValue(UIColorType.Background);
+            double luma = (0.299 * bg.R) + (0.587 * bg.G) + (0.114 * bg.B);
+            isDark = luma < 128.0;
+
+            var acc = ui.GetColorValue(UIColorType.Accent);
+            var accLight2 = ui.GetColorValue(UIColorType.AccentLight2);
+            var accDark1 = ui.GetColorValue(UIColorType.AccentDark1);
+
+            accentHex = $"#{accLight2.R:x2}{accLight2.G:x2}{accLight2.B:x2}";
+            var accLight1 = ui.GetColorValue(UIColorType.AccentLight1);
+            accentHoverHex = $"#{accLight1.R:x2}{accLight1.G:x2}{accLight1.B:x2}";
+            accentLightHex = $"#{acc.R:x2}{acc.G:x2}{acc.B:x2}";
+            accentLightHoverHex = $"#{accDark1.R:x2}{accDark1.G:x2}{accDark1.B:x2}";
+        }
+        catch
+        {
+            // Fallback to default Windows 11 colors
+        }
+
+        return new
+        {
+            isDark,
+            accentHex,
+            accentHoverHex,
+            accentLightHex,
+            accentLightHoverHex
+        };
+    }
+
+    internal void SetHostSurfaceTheme(string? bgHex, bool isLight)
+    {
+        if (_disposed) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_disposed) return;
+            try
+            {
+                if (!TryParseHexColor(bgHex, out var color))
+                {
+                    color = isLight
+                        ? Windows.UI.Color.FromArgb(255, 243, 243, 243)
+                        : Windows.UI.Color.FromArgb(255, 32, 32, 32);
+                }
+                if (RootGrid is not null)
+                {
+                    RootGrid.Background = new SolidColorBrush(color);
+                }
+                if (ExplorerWebView is not null)
+                {
+                    ExplorerWebView.DefaultBackgroundColor = color;
+                }
+                if (RootGrid is not null)
+                {
+                    RootGrid.RequestedTheme = isLight ? ElementTheme.Light : ElementTheme.Dark;
+                }
+            }
+            catch
+            {
+                // Ignore if window shutting down
+            }
+        });
+    }
+
+    private static bool TryParseHexColor(string? hex, out Windows.UI.Color color)
+    {
+        color = default;
+        if (string.IsNullOrWhiteSpace(hex)) return false;
+        string s = hex.Trim().TrimStart('#');
+        if (s.Length == 6 &&
+            byte.TryParse(s[..2], System.Globalization.NumberStyles.HexNumber, null, out byte r) &&
+            byte.TryParse(s[2..4], System.Globalization.NumberStyles.HexNumber, null, out byte g) &&
+            byte.TryParse(s[4..6], System.Globalization.NumberStyles.HexNumber, null, out byte b))
+        {
+            color = Windows.UI.Color.FromArgb(255, r, g, b);
+            return true;
+        }
+        return false;
+    }
+
+    private string ReadSavedStartupWindowMode()
+    {
+        try
+        {
+            string? json = _database.GetSetting("WebUiState_v3")
+                ?? _database.GetSetting("WebUiState_v3beta")
+                ?? _database.GetSetting("WebUiState");
+            if (!string.IsNullOrWhiteSpace(json))
+            {
+                using var doc = JsonDocument.Parse(json);
+                if (doc.RootElement.TryGetProperty("startupWindowMode", out var modeProp) &&
+                    modeProp.ValueKind == JsonValueKind.String)
+                {
+                    string? mode = modeProp.GetString();
+                    if (!string.IsNullOrWhiteSpace(mode))
+                    {
+                        return mode.Trim().ToLowerInvariant();
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Default to maximized
+        }
+        return "maximized";
+    }
+
     private void ConfigureFramelessWindow()
     {
         try
         {
+            string startupMode = ReadSavedStartupWindowMode();
             AppWindow.Resize(new SizeInt32(1320, 840));
             string icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Hydrogen.ico");
             if (File.Exists(icoPath))
@@ -231,7 +355,22 @@ public sealed partial class MainWindow : Window
             if (AppWindow.Presenter is OverlappedPresenter presenter)
             {
                 presenter.SetBorderAndTitleBar(hasBorder: true, hasTitleBar: false);
-                presenter.Maximize();
+                presenter.PreferredMinimumWidth = 820;
+                presenter.PreferredMinimumHeight = 540;
+                if (startupMode == "maximized")
+                {
+                    _wasMaximizedBeforeFullscreen = true;
+                    presenter.Maximize();
+                }
+                else if (startupMode == "windowed")
+                {
+                    _wasMaximizedBeforeFullscreen = false;
+                }
+            }
+
+            if (startupMode == "fullscreen")
+            {
+                AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
             }
 
             AppWindow.Changed += OnAppWindowChanged;
@@ -247,7 +386,30 @@ public sealed partial class MainWindow : Window
         _ramGovernor.MemoryUpdated += OnMemoryUpdated;
         _autoWatch.FileOrganized += OnAutoWatchFileOrganized;
         _activeFolderWatcher.FolderChanged += OnActiveFolderChanged;
+        try
+        {
+            _uiSettings = new UISettings();
+            _uiSettings.ColorValuesChanged += OnWindowsColorValuesChanged;
+        }
+        catch
+        {
+            // Older shells may not support UISettings change notifications
+        }
         Closed += OnWindowClosed;
+    }
+
+    private void OnWindowsColorValuesChanged(UISettings sender, object args)
+    {
+        if (_disposed || !_webReady) return;
+        lock (_themeDebounceLock)
+        {
+            _themeDebounceTimer ??= new Timer(_ =>
+            {
+                if (_disposed || !_webReady) return;
+                PostEvent("windowsThemeChanged", GetWindowsThemeInfo());
+            }, null, Timeout.Infinite, Timeout.Infinite);
+            _themeDebounceTimer.Change(180, Timeout.Infinite);
+        }
     }
 
     private void OnActiveFolderChanged(object? sender, string folderPath)
@@ -314,7 +476,7 @@ public sealed partial class MainWindow : Window
             core.DownloadStarting += OnDownloadStarting;
             core.ProcessFailed += OnWebViewProcessFailed;
 
-            if (_activeUiPhase == "v3-beta")
+            if (_activeUiPhase != "v2-classic")
             {
                 EnsureV2BackupsOnce();
             }
@@ -436,7 +598,10 @@ public sealed partial class MainWindow : Window
         }
 
         _webReady = true;
+        _lastPushedMaximized = null;
+        _lastPushedFullscreen = null;
         PushWindowState();
+        PostEvent("windowsThemeChanged", GetWindowsThemeInfo());
         PostEvent("ramUpdate", _bridge.FormatMemoryStats(_ramGovernor.GetMemoryStats()));
 
         if (!string.IsNullOrWhiteSpace(_pendingRevealFolder) && Directory.Exists(_pendingRevealFolder))
@@ -1319,6 +1484,9 @@ public sealed partial class MainWindow : Window
         if (_disposed || !_webReady) return;
         bool isMax = AppWindow.Presenter is OverlappedPresenter p && p.State == OverlappedPresenterState.Maximized;
         bool isFull = AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
+        if (_lastPushedMaximized == isMax && _lastPushedFullscreen == isFull) return;
+        _lastPushedMaximized = isMax;
+        _lastPushedFullscreen = isFull;
         PostEvent("windowState", new { isMaximized = isMax, isFullscreen = isFull });
     }
 
@@ -1404,6 +1572,16 @@ public sealed partial class MainWindow : Window
         {
             _spotlightDebounceTimer?.Dispose();
             _spotlightDebounceTimer = null;
+        }
+        lock (_themeDebounceLock)
+        {
+            _themeDebounceTimer?.Dispose();
+            _themeDebounceTimer = null;
+        }
+        if (_uiSettings is not null)
+        {
+            try { _uiSettings.ColorValuesChanged -= OnWindowsColorValuesChanged; } catch { }
+            _uiSettings = null;
         }
         try { AppWindow.Changed -= OnAppWindowChanged; } catch { }
         _bridge.Dispose();

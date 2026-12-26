@@ -133,10 +133,10 @@ public sealed class WebHostBridge : IDisposable
 
     private string GetSettingsKeyForPhase(string? phase)
     {
-        string target = phase ?? ((_window as MainWindow)?.ActiveUiPhase ?? "v2-classic");
-        return string.Equals(target, "v3-beta", StringComparison.OrdinalIgnoreCase)
-            ? "WebUiState_v3beta"
-            : "WebUiState";
+        string target = phase ?? ((_window as MainWindow)?.ActiveUiPhase ?? "v3");
+        return string.Equals(target, "v2-classic", StringComparison.OrdinalIgnoreCase)
+            ? "WebUiState"
+            : "WebUiState_v3";
     }
 
     public string StudyVaultRoot => _database.DefaultStudyVaultRoot;
@@ -310,9 +310,28 @@ public sealed class WebHostBridge : IDisposable
             case "app.getVersionInfo":
                 return BuildVersionInfoPayload();
 
+            case "app.getWindowsTheme":
+                return (_window as MainWindow)?.GetWindowsThemeInfo()
+                    ?? new
+                    {
+                        isDark = true,
+                        accentHex = "#4cc2ff",
+                        accentHoverHex = "#70d0ff",
+                        accentLightHex = "#0067c0",
+                        accentLightHoverHex = "#1876cc"
+                    };
+
+            case "app.setHostSurfaceTheme":
+            {
+                string? bgHex = GetString(args, "bgHex");
+                bool isLight = GetBool(args, "isLight") ?? false;
+                (_window as MainWindow)?.SetHostSurfaceTheme(bgHex, isLight);
+                return new { ok = true };
+            }
+
             case "app.setUiPhase":
             {
-                string phase = GetString(args, "phase") ?? "v2-classic";
+                string phase = GetString(args, "phase") ?? "v3";
                 if (_window is MainWindow mainWin)
                 {
                     await mainWin.SwitchUiPhaseAsync(phase).ConfigureAwait(false);
@@ -1026,8 +1045,8 @@ public sealed class WebHostBridge : IDisposable
             .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
             .FirstOrDefault()?.InformationalVersion?.Split('+')[0]
             ?? asm.GetName().Version?.ToString(3)
-            ?? "3.0.0-beta.2";
-        string activePhase = (_window as MainWindow)?.ActiveUiPhase ?? "v3-beta";
+            ?? "3.0.0";
+        string activePhase = (_window as MainWindow)?.ActiveUiPhase ?? "v3";
         string dbBak = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Hydrogen", "hydrogen.db.v2.bak");
@@ -1035,7 +1054,7 @@ public sealed class WebHostBridge : IDisposable
         {
             hostVersion,
             uiPhase = activePhase,
-            availablePhases = new[] { "v2-classic", "v3-beta" },
+            availablePhases = new[] { "v2-classic", "v3" },
             hasV2Backup = File.Exists(dbBak),
             ramLimitMb = _ramGovernor.LimitMegabytes,
             capabilities = new[]
@@ -1061,11 +1080,13 @@ public sealed class WebHostBridge : IDisposable
 
         string activePhase = !string.IsNullOrWhiteSpace(requestedPhase)
             ? requestedPhase
-            : ((_window as MainWindow)?.ActiveUiPhase ?? "v2-classic");
-        bool isV3 = string.Equals(activePhase, "v3-beta", StringComparison.OrdinalIgnoreCase);
+            : ((_window as MainWindow)?.ActiveUiPhase ?? "v3");
+        bool isV3 = !string.Equals(activePhase, "v2-classic", StringComparison.OrdinalIgnoreCase);
 
         string? uiStateJson = isV3
-            ? (_database.GetSetting("WebUiState_v3beta") ?? _database.GetSetting("WebUiState"))
+            ? (_database.GetSetting("WebUiState_v3")
+                ?? _database.GetSetting("WebUiState_v3beta")
+                ?? _database.GetSetting("WebUiState"))
             : _database.GetSetting("WebUiState");
 
         var pinned = GetPinnedFoldersPayload();
@@ -1125,6 +1146,7 @@ public sealed class WebHostBridge : IDisposable
         {
             machineName = Environment.MachineName,
             versionInfo = BuildVersionInfoPayload(),
+            windowsTheme = (_window as MainWindow)?.GetWindowsThemeInfo(),
             studyVaultRoot = StudyVaultRoot,
             screenshotsPath = ScreenshotsFolderPath,
             picturesPath = PicturesFolderPath,

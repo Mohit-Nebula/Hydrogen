@@ -31,7 +31,7 @@ public sealed class AppSettings
     public int PdfZoomStep { get; set; } = DefaultPdfZoomStepValue;
     public PdfReadingMode ReadingMode { get; set; } = PdfReadingMode.Normal;
     public string LastPath { get; set; } = FileSystemVirtualPaths.ThisPC;
-    public string UiPhase { get; set; } = "v3-beta";
+    public string UiPhase { get; set; } = "v3";
     public bool BetaInitialized { get; set; }
     public int RamLimitMb { get; set; } = 300;
 
@@ -53,7 +53,7 @@ public sealed class AppSettings
         PdfZoomStep = Math.Clamp(PdfZoomStep, 5, 50),
         ReadingMode = ReadingMode,
         LastPath = LastPath,
-        UiPhase = string.Equals(UiPhase, "v2-classic", StringComparison.OrdinalIgnoreCase) ? "v2-classic" : "v3-beta",
+        UiPhase = string.Equals(UiPhase, "v2-classic", StringComparison.OrdinalIgnoreCase) ? "v2-classic" : "v3",
         BetaInitialized = BetaInitialized,
         RamLimitMb = Math.Clamp(RamLimitMb, 200, 600)
     };

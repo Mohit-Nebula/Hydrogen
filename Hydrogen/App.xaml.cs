@@ -124,7 +124,7 @@ public partial class App : Application
                          phaseVal.Equals("v3-beta", StringComparison.OrdinalIgnoreCase) ||
                          phaseVal.Equals("beta", StringComparison.OrdinalIgnoreCase))
                 {
-                    _forcedUiPhase = "v3-beta";
+                    _forcedUiPhase = "v3";
                 }
             }
         }

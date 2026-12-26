@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self' https://hydrogen.local data: blob:; img-src 'self' https://hydrogen.local https://localimg.hydrogen data: blob:; media-src 'self' https://hydrogen.local https://localimg.hydrogen blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' https://hydrogen.local https://localimg.hydrogen; object-src 'none'; base-uri 'self';" />
-  <title>Hydrogen v3.0 Beta — Study File Organizer</title>
+  <title>Hydrogen — Study File Organizer</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230284c7'/%3E%3Ctext x='16' y='23' font-size='20' font-family='Segoe UI,Arial' font-weight='800' fill='white' text-anchor='middle'%3EH%3C/text%3E%3C/svg%3E" />
 
   <!-- Local Offline Stylesheets & Icons -->
@@ -13,7 +13,7 @@
 
   <style>
     /* =====================================================================
-       1. HYDROGEN v3.0 BETA DESIGN TOKENS & 15 CURATED THEMES + LIQUID GLASS
+       1. HYDROGEN v3.0 DESIGN TOKENS & 16 CURATED THEMES + WINDOWS 11 FLUENT
        ===================================================================== */
     :root {
       --font-scale: 100%;
@@ -22,6 +22,10 @@
       --surface-alpha: 0.62;
       --blue-glow: 0.55;
       --thumb-height: 172px;
+      --win-accent-dark: #4cc2ff;
+      --win-accent-dark-hover: #70d0ff;
+      --win-accent-light: #0067c0;
+      --win-accent-light-hover: #1876cc;
 
       /* Default: Light (Crisp Silver-White + Translucent Apple Liquid Glass) */
       --bg-base: #e2ecf9;
@@ -579,9 +583,100 @@
       --ram-pill-text: #efe7dc;
     }
 
+    /* Native Windows 11 Fluent / Mica (follows OS Light/Dark + Accent Color) */
+    [data-theme="windows"],
+    [data-theme="windows"][data-win-mode="dark"] {
+      --bg-base: #202020;
+      --bg-gradient: linear-gradient(155deg, #1d1f23 0%, #202020 48%, #24262b 100%);
+      --orb-1: rgba(76, 194, 255, 0.08);
+      --orb-2: rgba(140, 150, 168, 0.06);
+      --orb-3: rgba(76, 194, 255, 0.04);
+      --panel-rgb: 38, 38, 38;
+      --card-rgb: 49, 49, 49;
+      --modal-rgb: 43, 43, 43;
+      --solid-bg: #262626;
+      --solid-card: #313131;
+      --surface-subtle: rgba(255, 255, 255, 0.05);
+      --surface-input: rgba(30, 30, 30, 0.88);
+      --border-subtle: rgba(255, 255, 255, 0.08);
+      --border-outline: rgba(255, 255, 255, 0.075);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text-primary: #f5f5f5;
+      --text-secondary: #cfcfcf;
+      --text-muted: #9e9e9e;
+      --accent: var(--win-accent-dark, #4cc2ff);
+      --accent-hover: var(--win-accent-dark-hover, #70d0ff);
+      --active-soft-bg: color-mix(in srgb, var(--accent) 18%, rgba(255, 255, 255, 0.04));
+      --active-soft-border: color-mix(in srgb, var(--accent) 44%, transparent);
+      --active-soft-text: #ffffff;
+      --shadow-panel: 0 8px 24px -8px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      --shadow-card: 0 2px 6px -2px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+      --shadow-card-hover: 0 6px 18px -6px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+      --shadow-modal: 0 24px 60px -12px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      --win-btn-hover: rgba(255, 255, 255, 0.08);
+      --hover-tint: rgba(255, 255, 255, 0.06);
+      --kbd-bg: rgba(255, 255, 255, 0.08);
+      --kbd-border: rgba(255, 255, 255, 0.16);
+      --thumb-bg: rgba(26, 26, 26, 0.85);
+      --ram-pill-rgb: 30, 30, 30;
+      --ram-pill-text: #f5f5f5;
+    }
+
+    [data-theme="windows"][data-win-mode="light"] {
+      --bg-base: #f3f3f3;
+      --bg-gradient: linear-gradient(155deg, #f3f3f3 0%, #f0f3f9 52%, #f5f5f5 100%);
+      --orb-1: rgba(0, 103, 192, 0.07);
+      --orb-2: rgba(120, 134, 156, 0.06);
+      --orb-3: rgba(0, 103, 192, 0.04);
+      --panel-rgb: 249, 249, 249;
+      --card-rgb: 255, 255, 255;
+      --modal-rgb: 252, 252, 252;
+      --solid-bg: #f9f9f9;
+      --solid-card: #ffffff;
+      --surface-subtle: rgba(0, 0, 0, 0.035);
+      --surface-input: rgba(255, 255, 255, 0.96);
+      --border-subtle: rgba(0, 0, 0, 0.055);
+      --border-outline: rgba(0, 0, 0, 0.075);
+      --border-strong: rgba(0, 0, 0, 0.16);
+      --text-primary: #1a1a1a;
+      --text-secondary: #4a4a4a;
+      --text-muted: #6e6e6e;
+      --accent: var(--win-accent-light, #0067c0);
+      --accent-hover: var(--win-accent-light-hover, #1876cc);
+      --active-soft-bg: color-mix(in srgb, var(--accent) 12%, rgba(255, 255, 255, 0.6));
+      --active-soft-border: color-mix(in srgb, var(--accent) 36%, transparent);
+      --active-soft-text: #111111;
+      --shadow-panel: 0 6px 20px -8px rgba(0, 0, 0, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.90);
+      --shadow-card: 0 1px 4px -1px rgba(0, 0, 0, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+      --shadow-card-hover: 0 6px 16px -6px rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 1);
+      --shadow-modal: 0 22px 54px -12px rgba(0, 0, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+      --win-btn-hover: rgba(0, 0, 0, 0.06);
+      --hover-tint: rgba(0, 0, 0, 0.045);
+      --kbd-bg: rgba(0, 0, 0, 0.05);
+      --kbd-border: rgba(0, 0, 0, 0.14);
+      --thumb-bg: rgba(243, 243, 243, 0.92);
+      --ram-pill-rgb: 32, 32, 32;
+      --ram-pill-text: #ffffff;
+    }
+
+    [data-theme="windows"] #blue-glow-layer {
+      opacity: 0 !important;
+      display: none !important;
+    }
+    [data-theme="windows"] .ambient-orb {
+      filter: blur(110px);
+      opacity: 0.45;
+    }
+    [data-theme="windows"] body,
+    body[data-theme="windows"] {
+      font-family: 'Segoe UI Variable Text', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+    }
+
     html {
       font-size: var(--font-scale);
-      transition: font-size 0.15s ease;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
     }
 
     body {
@@ -589,9 +684,15 @@
       background: var(--bg-gradient);
       background-color: var(--bg-base);
       color: var(--text-primary);
+      width: 100%;
+      height: 100%;
+      margin: 0;
       overflow: hidden;
       -webkit-font-smoothing: antialiased;
       overscroll-behavior-x: none;
+    }
+    [data-theme="windows"] body {
+      font-family: 'Segoe UI Variable Text', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
     }
 
     #workspace, #thispc-body { overscroll-behavior-x: none; }
@@ -1109,11 +1210,11 @@
        2. HYDROGEN LAYOUT & COMPONENT CLASSES (OFFLINE SAFE)
        ===================================================================== */
     #main-app-window {
-      width: 100vw;
-      height: 100vh;
-      padding: 10px 12px 12px 12px;
-      gap: 10px;
-      transition: width 0.2s ease, height 0.2s ease, border-radius 0.2s ease;
+      width: 100%;
+      height: 100%;
+      padding: 8px 10px 10px 10px;
+      gap: 8px;
+      box-sizing: border-box;
     }
     #main-app-window.windowed-mode {
       width: min(1320px, 95vw);
@@ -1285,34 +1386,84 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
-      padding: 7px 10px;
-      border-radius: 10px;
-      font-size: 12.5px;
+      gap: 6px;
+      padding: 5.5px 9px;
+      border-radius: 9px;
+      font-size: 12.2px;
       font-weight: 500;
-      color: var(--text-primary);
+      color: var(--text-secondary);
       border: 1px solid transparent;
       transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
       cursor: pointer;
       text-align: left;
+      position: relative;
+      min-width: 0;
     }
-    .h2-sidebar-item:hover { background: var(--hover-tint); }
+    .h2-sidebar-item:hover { background: var(--hover-tint); color: var(--text-primary); }
     .h2-sidebar-item.is-active {
       background: var(--active-soft-bg);
-      border-color: var(--active-soft-border);
-      color: var(--active-soft-text);
-      font-weight: 700;
+      border-color: color-mix(in srgb, var(--active-soft-border) 65%, transparent);
+      color: var(--text-primary);
+      font-weight: 600;
+      box-shadow: inset 2.5px 0 0 var(--accent);
     }
     .h2-sidebar-item.drop-target-active {
-      background: rgba(37, 99, 235, 0.22) !important;
-      border-color: #2563eb !important;
-      box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.28);
+      background: color-mix(in srgb, var(--accent) 22%, transparent) !important;
+      border-color: var(--accent) !important;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 26%, transparent);
+    }
+    .h2-sidebar-divider {
+      height: 1px;
+      background: var(--border-outline);
+      margin: 2px 4px;
+      opacity: 0.75;
+    }
+    .h2-sidebar-count-pill {
+      min-width: 20px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+      background: var(--hover-tint);
+      color: var(--text-muted);
+      line-height: 1.45;
+    }
+    .h2-sidebar-mini-btn {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-muted);
+      transition: background-color 0.12s ease, color 0.12s ease;
+      flex-shrink: 0;
+    }
+    .h2-sidebar-mini-btn:hover {
+      background: var(--hover-tint);
+      color: var(--text-primary);
     }
 
-    /* All Organized Files Folder Tree */
+    /* All Organized Files Folder Tree (Hierarchical Rails + Calm Badges) */
     .h2-tree-section {
       border-top: 1px solid var(--border-outline);
-      padding-top: 10px;
+      padding-top: 8px;
+    }
+    .h2-tree-children {
+      margin-left: 11px;
+      padding-left: 7px;
+      border-left: 1px solid color-mix(in srgb, var(--border-strong) 55%, transparent);
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      margin-top: 2px;
+      margin-bottom: 3px;
+    }
+    .h2-tree-children.is-depth-deep {
+      margin-left: 9px;
+      padding-left: 6px;
     }
     .h2-tree-row {
       width: 100%;
@@ -1320,121 +1471,140 @@
       align-items: center;
       justify-content: space-between;
       gap: 6px;
-      padding: 6px 10px;
-      border-radius: 12px;
-      font-size: 12.5px;
+      padding: 4.5px 7px;
+      border-radius: 8px;
+      font-size: 12px;
       font-weight: 500;
       color: var(--text-secondary);
       border: 1px solid transparent;
-      transition: background-color 0.13s ease, border-color 0.13s ease, color 0.13s ease, box-shadow 0.13s ease;
+      transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
       cursor: pointer;
       text-align: left;
       user-select: none;
+      min-width: 0;
     }
     .h2-tree-row.is-root {
-      font-size: 13px;
+      font-size: 12.4px;
       font-weight: 700;
       color: var(--text-primary);
-      padding: 7px 10px;
-      margin-bottom: 4px;
+      padding: 6px 8px;
+      margin-bottom: 2px;
+      border-radius: 9px;
+    }
+    .h2-tree-row.is-subject {
+      font-size: 12.2px;
+      font-weight: 600;
+      color: var(--text-primary);
+      padding: 5px 7px;
     }
     .h2-tree-row:hover {
-      background: rgba(255, 255, 255, 0.56);
-      color: var(--text-primary);
-    }
-    [data-theme="dark"] .h2-tree-row:hover,
-    [data-theme="deep-black"] .h2-tree-row:hover,
-    [data-theme="forest-slate"] .h2-tree-row:hover,
-    [data-theme="hydrogen-blue"] .h2-tree-row:hover,
-    [data-theme="sunset-amber"] .h2-tree-row:hover,
-    [data-theme="nordic-frost"] .h2-tree-row:hover,
-    [data-theme="cyber-indigo"] .h2-tree-row:hover,
-    [data-theme="tab-navy"] .h2-tree-row:hover,
-    [data-theme="volta-studio"] .h2-tree-row:hover {
       background: var(--hover-tint);
+      color: var(--text-primary);
     }
     .h2-tree-row.is-active {
       background: var(--active-soft-bg);
-      border-color: var(--active-soft-border);
+      border-color: color-mix(in srgb, var(--active-soft-border) 68%, transparent);
       color: var(--text-primary);
-      font-weight: 700;
-      box-shadow: 0 2px 10px -3px rgba(37, 99, 235, 0.18);
+      font-weight: 600;
+      box-shadow: inset 2.5px 0 0 var(--accent);
     }
     .h2-tree-row.drop-target-active {
-      background: rgba(37, 99, 235, 0.22) !important;
-      border-color: #2563eb !important;
-      box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.28);
+      background: color-mix(in srgb, var(--accent) 22%, transparent) !important;
+      border-color: var(--accent) !important;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 26%, transparent);
     }
     .h2-tree-toggle {
-      width: 14px;
-      height: 18px;
+      width: 16px;
+      height: 16px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
-      border-radius: 5px;
+      border-radius: 4px;
       color: var(--text-muted);
-      font-size: 9px;
-      line-height: 1;
       transition: background-color 0.12s ease, color 0.12s ease;
     }
     .h2-tree-toggle:hover {
       background: var(--hover-tint);
       color: var(--text-primary);
     }
-    .h2-tree-dot {
+    .h2-tree-chevron {
+      width: 11px;
+      height: 11px;
+      transition: transform 0.14s ease;
+      transform: rotate(-90deg);
+    }
+    .h2-tree-chevron.is-open {
+      transform: rotate(0deg);
+    }
+    .h2-tree-folder-ico {
       width: 14px;
-      height: 18px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
+      height: 14px;
       flex-shrink: 0;
-      color: var(--text-muted);
-      font-size: 11px;
-      line-height: 1;
-      opacity: 0.72;
+      opacity: 0.9;
     }
     .h2-tree-badge {
-      min-width: 24px;
-      padding: 1px 7px;
+      min-width: 21px;
+      padding: 1px 6px;
       border-radius: 999px;
-      font-size: 11px;
+      font-size: 10px;
       font-weight: 600;
       line-height: 1.45;
       text-align: center;
       font-variant-numeric: tabular-nums;
       flex-shrink: 0;
-      background: rgba(191, 219, 254, 0.62);
-      color: #3b82f6;
-      transition: background-color 0.13s ease, color 0.13s ease;
+      background: var(--hover-tint);
+      color: var(--text-muted);
+      transition: background-color 0.12s ease, color 0.12s ease;
+    }
+    .h2-tree-row.is-subject .h2-tree-badge,
+    .h2-tree-row.is-root .h2-tree-badge {
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
+      color: var(--text-secondary);
     }
     .h2-tree-row.is-active .h2-tree-badge {
-      background: rgba(147, 197, 253, 0.68);
-      color: #1d4ed8;
+      background: color-mix(in srgb, var(--accent) 26%, transparent);
+      color: var(--active-soft-text);
       font-weight: 700;
     }
-    [data-theme="dark"] .h2-tree-badge,
-    [data-theme="deep-black"] .h2-tree-badge,
-    [data-theme="forest-slate"] .h2-tree-badge,
-    [data-theme="hydrogen-blue"] .h2-tree-badge,
-    [data-theme="sunset-amber"] .h2-tree-badge,
-    [data-theme="nordic-frost"] .h2-tree-badge,
-    [data-theme="cyber-indigo"] .h2-tree-badge,
-    [data-theme="tab-navy"] .h2-tree-badge,
-    [data-theme="volta-studio"] .h2-tree-badge {
-      background: var(--active-soft-bg);
-      color: var(--active-soft-text);
+    .h2-tree-leaf-count {
+      min-width: 18px;
+      padding: 0 3px;
+      border-radius: 6px;
+      font-size: 10.5px;
+      font-weight: 500;
+      line-height: 1.4;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+      color: var(--text-muted);
+      opacity: 0.78;
+      transition: opacity 0.12s ease, color 0.12s ease, background-color 0.12s ease;
     }
-    [data-theme="dark"] .h2-tree-row.is-active .h2-tree-badge,
-    [data-theme="deep-black"] .h2-tree-row.is-active .h2-tree-badge,
-    [data-theme="forest-slate"] .h2-tree-row.is-active .h2-tree-badge,
-    [data-theme="hydrogen-blue"] .h2-tree-row.is-active .h2-tree-badge,
-    [data-theme="sunset-amber"] .h2-tree-row.is-active .h2-tree-badge,
-    [data-theme="nordic-frost"] .h2-tree-row.is-active .h2-tree-badge,
-    [data-theme="cyber-indigo"] .h2-tree-row.is-active .h2-tree-badge,
-    [data-theme="tab-navy"] .h2-tree-row.is-active .h2-tree-badge,
-    [data-theme="volta-studio"] .h2-tree-row.is-active .h2-tree-badge {
-      background: var(--active-soft-bg);
+    .h2-tree-row:hover .h2-tree-leaf-count {
+      opacity: 1;
+      color: var(--text-secondary);
+    }
+    .h2-tree-row.is-active .h2-tree-leaf-count {
+      opacity: 1;
+      background: color-mix(in srgb, var(--accent) 22%, transparent);
+      color: var(--active-soft-text);
+      font-weight: 700;
+      padding: 0.5px 6px;
+    }
+    .h2-ram-meter {
+      width: 100%;
+      height: 3px;
+      border-radius: 999px;
+      background: var(--hover-tint);
+      overflow: hidden;
+      margin-top: 4px;
+    }
+    .h2-ram-meter-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: #22c55e;
+      transition: width 0.25s ease, background-color 0.25s ease;
     }
 
     /* Organized Hub (4 Stat Cards, Subject Strip, Action/Search Bar, Status Strip) */
@@ -1535,7 +1705,8 @@
     [data-theme="nordic-frost"] .h2-subj-count,
     [data-theme="cyber-indigo"] .h2-subj-count,
     [data-theme="tab-navy"] .h2-subj-count,
-    [data-theme="volta-studio"] .h2-subj-count {
+    [data-theme="volta-studio"] .h2-subj-count,
+    [data-theme="windows"][data-win-mode="dark"] .h2-subj-count {
       background: var(--active-soft-bg);
       color: var(--active-soft-text);
     }
@@ -1814,14 +1985,16 @@
     .h2-input:focus { border-color: var(--accent); }
     .h2-input option { background-color: var(--solid-bg); color: var(--text-primary); }
 
-    /* Info & Filter Strip */
+    /* Info & Filter Strip (Single-row locked height — prevents click bounce/width shifts) */
     .h2-info-strip {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
+      gap: 8px;
       font-size: 11.5px;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
+      min-height: 28px;
+      overflow: hidden;
     }
     .h2-filter-strip {
       display: flex;
@@ -2237,63 +2410,84 @@
       background: rgba(37, 99, 235, 0.16); border: 1.5px solid rgba(37, 99, 235, 0.8); border-radius: 8px;
     }
 
-    /* Scrollbars (Theme-Aware Floating Pill Slider) */
-    ::-webkit-scrollbar { width: 10px; height: 10px; }
-    ::-webkit-scrollbar-track { background: transparent; margin: 8px 0; }
+    /* Scrollbars (Slim, Calm Auto-Accent Pill Slider) */
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    ::-webkit-scrollbar-track { background: transparent; margin: 6px 0; }
     ::-webkit-scrollbar-corner { background: transparent; }
     ::-webkit-scrollbar-thumb {
-      background: color-mix(in srgb, var(--accent) 48%, transparent);
-      background-clip: content-box;
-      border: 3px solid transparent;
-      border-radius: 999px;
-      min-height: 36px;
-    }
-    ::-webkit-scrollbar-thumb:hover {
-      background: color-mix(in srgb, var(--accent) 82%, transparent);
+      background: color-mix(in srgb, var(--text-muted) 32%, transparent);
       background-clip: content-box;
       border: 2px solid transparent;
+      border-radius: 999px;
+      min-height: 36px;
+      transition: background-color 0.15s ease;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: color-mix(in srgb, var(--accent) 76%, transparent);
+      background-clip: content-box;
+      border: 1.5px solid transparent;
     }
     ::-webkit-scrollbar-thumb:active {
       background: var(--accent);
       background-clip: content-box;
-      border: 2px solid transparent;
+      border: 1.5px solid transparent;
     }
-    .h2-sidebar-scroll { scrollbar-gutter: stable; }
+    .h2-sidebar-scroll {
+      scrollbar-gutter: stable;
+      overflow-x: hidden;
+      padding-bottom: 18px;
+      -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 20px), transparent 100%);
+      mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 20px), transparent 100%);
+    }
+    #workspace, #settings-tab-body {
+      scrollbar-gutter: stable;
+      overflow-x: hidden;
+    }
+    .h2-explorer-table {
+      width: 100%;
+      table-layout: fixed;
+    }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
     input[type="range"] {
       -webkit-appearance: none;
       appearance: none;
-      height: 6px;
+      height: 5px;
       border-radius: 999px;
-      background: var(--border-strong);
+      background: linear-gradient(
+        to right,
+        var(--accent) 0%,
+        var(--accent) var(--range-pct, 50%),
+        color-mix(in srgb, var(--text-muted) 28%, transparent) var(--range-pct, 50%),
+        color-mix(in srgb, var(--text-muted) 28%, transparent) 100%
+      );
       outline: none;
       cursor: pointer;
       accent-color: var(--accent);
     }
     input[type="range"]::-webkit-slider-runnable-track {
-      height: 6px;
+      height: 5px;
       border-radius: 999px;
       background: transparent;
     }
     input[type="range"]::-webkit-slider-thumb {
       -webkit-appearance: none;
       appearance: none;
-      width: 15px;
-      height: 15px;
+      width: 14px;
+      height: 14px;
       margin-top: -4.5px;
       border-radius: 999px;
       background: var(--accent);
       border: 2px solid #ffffff;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
       transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.12s ease;
     }
     input[type="range"]:hover::-webkit-slider-thumb {
       background: var(--accent-hover);
-      transform: scale(1.1);
+      transform: scale(1.12);
     }
     input[type="range"]:focus-visible::-webkit-slider-thumb {
-      box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent), 0 2px 8px rgba(0, 0, 0, 0.28);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 32%, transparent), 0 2px 6px rgba(0, 0, 0, 0.28);
     }
 
     /* List table hover */
@@ -2433,10 +2627,7 @@
     }
     .animate-toast { animation: toastIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
 
-    /* === HYDROGEN v3.0 BETA ADDITIONS === */
-    .v3-phase-pill { display:inline-flex; align-items:center; gap:2px; padding:2px; border-radius:999px; background:var(--hover-tint); border:1px solid var(--border-outline); }
-    .v3-phase-btn { border:none; background:transparent; color:var(--text-muted); font-size:10.5px; font-weight:800; padding:3px 8px; border-radius:999px; cursor:pointer; transition:all .15s ease; }
-    .v3-phase-btn.is-active { background:linear-gradient(135deg,#2563eb,#06b6d4); color:#fff; box-shadow:0 2px 8px rgba(37,99,235,.32); }
+    /* === HYDROGEN v3.0 ADDITIONS === */
     .v3-tag-chip { display:inline-flex; align-items:center; gap:5px; padding:3px 9px; border-radius:999px; font-size:11px; font-weight:700; border:1px solid var(--border-outline); background:var(--surface-subtle); color:var(--text-secondary); cursor:pointer; transition:all .14s ease; }
     .v3-tag-chip:hover { border-color:var(--accent); color:var(--text-primary); }
     .v3-tag-chip.is-active { background:var(--active-soft-bg); border-color:var(--active-soft-border); color:var(--active-soft-text); }
@@ -2449,7 +2640,8 @@
     .v3-boot-banner { position:fixed; top:12px; left:50%; transform:translateX(-50%); z-index:9999; max-width:92vw; }
     .v3-path-input { flex:1; min-width:120px; background:var(--surface-input); border:1px solid var(--active-soft-border); color:var(--text-primary); border-radius:8px; padding:3px 9px; font-size:11.5px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; outline:none; }
     .v3-sort-select { background:var(--surface-subtle); border:1px solid var(--border-outline); color:var(--text-primary); border-radius:8px; padding:3px 7px; font-size:11px; font-weight:600; cursor:pointer; outline:none; }
-    .v3-ram-footer { display:flex; align-items:center; gap:5px; font-size:10.5px; font-weight:700; color:var(--text-muted); padding:2px 6px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border-outline); cursor:pointer; }
+    .v3-ram-footer { display:flex; flex-direction:column; gap:1px; font-size:10.5px; font-weight:700; color:var(--text-muted); padding:5px 8px; border-radius:9px; background:var(--surface-subtle); border:1px solid var(--border-outline); cursor:pointer; transition:border-color 0.14s ease, background-color 0.14s ease; }
+    .v3-ram-footer:hover { border-color:var(--border-strong); background:var(--hover-tint); }
     .v3-ram-dot { width:6px; height:6px; border-radius:999px; background:#22c55e; flex-shrink:0; }
     .line-clamp-2 { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
     .v3-drop-highlight { outline:2px dashed #3b82f6 !important; background:var(--active-soft-bg) !important; }
@@ -2490,12 +2682,11 @@
     </div>
   </div>
 
-  <!-- v3.0 Beta Boot Recovery Banner (shown only on unhandled init failure) -->
+  <!-- Boot Recovery Banner (shown only on unhandled init failure) -->
   <div id="v3-boot-recovery-banner" class="hidden v3-boot-banner glass-modal rounded-2xl px-4 py-3 flex items-center gap-3 flex-wrap border border-red-500/30">
-    <span class="text-xs font-bold text-red-400">Hydrogen v3.0 Beta hit a startup issue.</span>
+    <span class="text-xs font-bold text-red-400">Hydrogen hit a startup issue.</span>
     <span id="v3-boot-recovery-msg" class="text-[11px] text-sub max-w-[220px] truncate"></span>
-    <button onclick="location.reload()" class="h2-toolbar-btn text-[11px]">Retry</button>
-    <button onclick="switchUiPhase('v2-classic')" class="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold">Revert to v2 Classic</button>
+    <button onclick="location.reload()" class="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold">Retry</button>
   </div>
 
   <!-- Desktop Launchpad (Browser preview fallback outside native host) -->
@@ -2538,7 +2729,6 @@
             </svg>
           </div>
           <span class="h2-brand-text text-sm font-extrabold tracking-tight text-main whitespace-nowrap">Hydrogen</span>
-          <span class="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold font-mono-code bg-blue-500/15 text-blue-400 border border-blue-500/25 shrink-0" title="Hydrogen v3.0 Beta">v3 β</span>
         </div>
 
         <div class="h2-nav-group shrink-0">
@@ -2571,11 +2761,6 @@
           <span class="hidden xl:inline">Ctrl+K</span>
         </button>
 
-        <div class="v3-phase-pill shrink-0" title="Switch instantly between Hydrogen v2 Classic and v3.0 Beta (settings stay separate)">
-          <button type="button" onclick="switchUiPhase('v2-classic')" class="v3-phase-btn" title="Revert to v2.0 Classic">v2</button>
-          <button type="button" class="v3-phase-btn is-active" title="Current: v3.0 Beta">v3 β</button>
-        </div>
-
         <button onclick="openShortcutsModal()" class="h2-toolbar-btn" style="padding: 6px;" title="Keyboard Shortcuts (?)">
           <i data-lucide="keyboard" class="w-3.5 h-3.5"></i>
         </button>
@@ -2606,82 +2791,105 @@
     <div class="flex flex-1 min-h-0 overflow-hidden gap-1.5">
 
       <!-- LEFT SIDEBAR -->
-      <aside id="sidebar" style="width: 248px;" class="glass-panel rounded-2xl flex flex-col justify-between transition-transform duration-200 ease-out shrink-0 overflow-hidden is-drawer-closed">
-        <div class="h2-sidebar-scroll flex flex-col flex-1 min-h-0 overflow-y-auto p-3 pr-2 gap-3">
-          <button id="sidebar-home-btn" onclick="navigateToNav('home')" class="h2-sidebar-item" style="font-weight:700;">
-            <span class="flex items-center gap-2.5 min-w-0">
-              <i data-lucide="home" class="w-4 h-4 shrink-0" style="color:#ea580c;"></i>
-              <span class="truncate">Home</span>
-            </span>
-          </button>
-          <button id="sidebar-autowatcher-btn" onclick="navigateToNav('autowatcher')" class="h2-sidebar-item" style="font-weight:700;">
-            <span class="flex items-center gap-2.5 min-w-0">
-              <i data-lucide="radar" class="w-4 h-4 shrink-0" style="color:#10b981;"></i>
-              <span class="truncate">Auto-Watcher</span>
-            </span>
-            <span id="sidebar-autowatcher-badge" class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0" style="background:rgba(16,185,129,0.16);color:#059669;">ON</span>
-          </button>
-          <button id="sidebar-pdfsearch-btn" onclick="navigateToNav('pdfsearch')" class="h2-sidebar-item" style="font-weight:600;">
-            <span class="flex items-center gap-2.5 min-w-0">
-              <i data-lucide="file-search" class="w-4 h-4 shrink-0 text-cyan-400"></i>
-              <span class="truncate">Search Inside PDFs</span>
-            </span>
-          </button>
-          <button id="sidebar-dupes-btn" onclick="navigateToNav('duplicates')" class="h2-sidebar-item" style="font-weight:600;">
-            <span class="flex items-center gap-2.5 min-w-0">
-              <i data-lucide="copy-check" class="w-4 h-4 shrink-0 text-amber-500"></i>
-              <span class="truncate">Duplicates &amp; Heavy</span>
-            </span>
-          </button>
+      <aside id="sidebar" style="width: 272px;" class="glass-panel rounded-2xl flex flex-col justify-between transition-transform duration-200 ease-out shrink-0 overflow-hidden is-drawer-closed">
+        <div class="h2-sidebar-scroll flex flex-col flex-1 min-h-0 overflow-y-auto p-2.5 pr-1.5 gap-2.5">
+          <!-- Primary Navigation -->
+          <div class="space-y-0.5 min-w-0">
+            <button id="sidebar-home-btn" onclick="navigateToNav('home')" class="h2-sidebar-item" style="font-weight:600;">
+              <span class="flex items-center gap-2 min-w-0">
+                <i data-lucide="home" class="w-3.5 h-3.5 shrink-0" style="color:#ea580c;"></i>
+                <span class="truncate">Home</span>
+              </span>
+            </button>
+            <button id="sidebar-autowatcher-btn" onclick="navigateToNav('autowatcher')" class="h2-sidebar-item" style="font-weight:600;">
+              <span class="flex items-center gap-2 min-w-0">
+                <i data-lucide="radar" class="w-3.5 h-3.5 shrink-0" style="color:#10b981;"></i>
+                <span class="truncate">Auto-Watcher</span>
+              </span>
+              <span id="sidebar-autowatcher-badge" class="px-1.5 py-0.5 rounded-full text-[9.5px] font-bold shrink-0" style="background:rgba(16,185,129,0.16);color:#059669;">ON</span>
+            </button>
+            <button id="sidebar-pdfsearch-btn" onclick="navigateToNav('pdfsearch')" class="h2-sidebar-item">
+              <span class="flex items-center gap-2 min-w-0">
+                <i data-lucide="file-search" class="w-3.5 h-3.5 shrink-0 text-cyan-400"></i>
+                <span class="truncate">Search Inside PDFs</span>
+              </span>
+            </button>
+            <button id="sidebar-dupes-btn" onclick="navigateToNav('duplicates')" class="h2-sidebar-item">
+              <span class="flex items-center gap-2 min-w-0">
+                <i data-lucide="copy-check" class="w-3.5 h-3.5 shrink-0 text-amber-500"></i>
+                <span class="truncate">Duplicates &amp; Heavy</span>
+              </span>
+            </button>
+          </div>
+
+          <div class="h2-sidebar-divider"></div>
 
           <!-- Collapsible QUICK ACCESS Section -->
-          <div class="space-y-1 min-w-0">
+          <div class="space-y-0.5 min-w-0">
             <div class="flex items-center justify-between gap-1">
               <button onclick="toggleSidebarSection('quick')" class="h2-section-toggle flex-1">
                 <span class="flex items-center gap-1.5">
-                  <i id="qa-chevron" data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+                  <i id="qa-chevron" data-lucide="chevron-down" class="w-3 h-3"></i>
                   <span style="color:#f59e0b;">★</span>
                   <span>Quick Access</span>
                 </span>
               </button>
-              <button onclick="addCustomQuickAccessFolder()" class="p-1 rounded-lg text-dim hover:text-main" title="Add Folder to Quick Access">
-                <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+              <button onclick="addCustomQuickAccessFolder()" class="h2-sidebar-mini-btn" title="Add Folder to Quick Access">
+                <i data-lucide="plus" class="w-3 h-3"></i>
               </button>
             </div>
             <div id="quick-access-list" class="space-y-0.5 min-w-0"></div>
           </div>
 
           <!-- Collapsible PINNED Section -->
-          <div class="pt-2 border-t border-glass space-y-1 min-w-0">
+          <div class="pt-2 border-t border-glass space-y-0.5 min-w-0">
             <div class="flex items-center justify-between gap-1">
               <button onclick="toggleSidebarSection('pinned')" class="h2-section-toggle flex-1">
                 <span class="flex items-center gap-1.5">
-                  <i id="pin-chevron" data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+                  <i id="pin-chevron" data-lucide="chevron-down" class="w-3 h-3"></i>
                   <i data-lucide="pin" class="w-3 h-3 text-blue-400"></i>
                   <span>Pinned</span>
                 </span>
-                <span id="sidebar-pinned-count" class="px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums" style="background:var(--hover-tint);color:var(--text-secondary);">0</span>
+                <span id="sidebar-pinned-count" class="h2-sidebar-count-pill">0</span>
               </button>
-              <button onclick="openPinPickerModal()" class="p-1 rounded-lg text-dim hover:text-main" title="Pin Folder (Max 8)">
-                <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+              <button onclick="openPinPickerModal()" class="h2-sidebar-mini-btn" title="Pin Folder (Max 8)">
+                <i data-lucide="plus" class="w-3 h-3"></i>
               </button>
             </div>
             <div id="sidebar-pinned-list" class="space-y-0.5 min-w-0"></div>
           </div>
 
-          <!-- All Organized Files Folder Tree -->
-          <div id="sidebar-organized-section" class="h2-tree-section space-y-0.5 min-w-0">
+          <!-- Organized Files / Study Vault Tree -->
+          <div id="sidebar-organized-section" class="h2-tree-section space-y-1 min-w-0">
+            <div class="flex items-center justify-between gap-1">
+              <button onclick="toggleSidebarSection('organized')" class="h2-section-toggle flex-1">
+                <span class="flex items-center gap-1.5 min-w-0">
+                  <i id="org-chevron" data-lucide="chevron-down" class="w-3 h-3 shrink-0"></i>
+                  <i data-lucide="folders" class="w-3 h-3 text-amber-400 shrink-0"></i>
+                  <span class="truncate">Study Vault</span>
+                </span>
+                <span id="sidebar-organized-count" class="h2-sidebar-count-pill">0</span>
+              </button>
+              <button onclick="toggleAllTreeNodes()" id="sidebar-tree-expand-btn" class="h2-sidebar-mini-btn" title="Expand / Collapse All Folders">
+                <i data-lucide="chevrons-up-down" class="w-3 h-3"></i>
+              </button>
+            </div>
             <div id="sidebar-organized-tree" class="space-y-0.5 min-w-0"></div>
           </div>
         </div>
 
         <!-- Bottom Footer: Live RAM + Settings & Quit -->
         <div class="p-2 border-t border-glass flex flex-col gap-1.5 shrink-0">
-          <button type="button" onclick="openSettings('ram')" class="v3-ram-footer justify-between w-full" title="Live RAM usage (click for System Health &amp; RAM Limit)">
-            <span class="flex items-center gap-1.5"><span id="footer-ram-dot" class="v3-ram-dot"></span><span>RAM</span></span>
-            <span id="footer-ram-mb" class="font-mono-code text-main">-- MB</span>
+          <button type="button" onclick="openSettings('ram')" class="v3-ram-footer w-full" title="Live RAM usage (click for System Health &amp; RAM Limit)">
+            <div class="flex items-center justify-between w-full">
+              <span class="flex items-center gap-1.5"><span id="footer-ram-dot" class="v3-ram-dot"></span><span>RAM</span></span>
+              <span id="footer-ram-mb" class="font-mono-code text-main tabular-nums">-- MB</span>
+            </div>
+            <div class="h2-ram-meter">
+              <div id="footer-ram-meter-fill" class="h2-ram-meter-fill" style="width:8%;"></div>
+            </div>
           </button>
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-1.5">
             <button onclick="openSettings('appearance')" class="h2-footer-btn" title="Hydrogen Settings">
               <i data-lucide="settings" class="w-3.5 h-3.5 text-dim shrink-0"></i>
               <span>Settings</span>
@@ -2703,7 +2911,7 @@
         <!-- Workspace Info Strip (Toolbar merged into Top Header Bar) -->
         <div class="h2-workspace-toolbar px-4 py-1.5 border-b border-glass flex flex-col shrink-0">
           <div class="h2-info-strip">
-            <div id="info-strip-default" class="flex items-center gap-2 min-w-0 flex-1 flex-wrap">
+            <div id="info-strip-default" class="flex items-center gap-2 min-w-0 flex-1 overflow-hidden whitespace-nowrap">
               <nav id="breadcrumbs" class="flex items-center gap-1 min-w-0 overflow-x-auto no-scrollbar max-w-full"></nav>
               <span class="text-dim hidden sm:inline">·</span>
               <button type="button" onclick="togglePathStripDisplay(true)" id="info-strip-summary" class="text-[11px] font-medium text-sub truncate text-left hover:underline cursor-pointer" title="Click to show selected file/folder path">Home · Page 1 · 0 matched</button>
@@ -2840,13 +3048,13 @@
           <!-- Dedicated Auto-Watcher Section -->
           <section id="autowatcher-section-wrap" class="hidden space-y-4"></section>
 
-          <!-- v3 Beta: Duplicate & Heavy File Finder (3-stage SHA-256) -->
+          <!-- Duplicate & Heavy File Finder (3-stage SHA-256) -->
           <section id="duplicates-section-wrap" class="hidden space-y-4"></section>
 
-          <!-- v3 Beta: Full-Text PDF Content Search (SQLite FTS5) -->
+          <!-- Full-Text PDF Content Search (SQLite FTS5) -->
           <section id="pdfsearch-section-wrap" class="hidden space-y-4"></section>
 
-          <!-- v3 Beta: Inline Loading Skeleton / Error State -->
+          <!-- Inline Loading Skeleton / Error State -->
           <div id="v3-loading-skeleton" class="hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             <div class="v3-skeleton h-36"></div><div class="v3-skeleton h-36"></div><div class="v3-skeleton h-36"></div>
             <div class="v3-skeleton h-36"></div><div class="v3-skeleton h-36"></div><div class="v3-skeleton h-36"></div>
@@ -2859,10 +3067,10 @@
             <button type="button" onclick="refreshCurrentViews(true)" class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold">Retry</button>
           </div>
 
-          <!-- v3 Beta: Smart Study Tag Filter Bar -->
+          <!-- Smart Study Tag Filter Bar -->
           <div id="v3-tag-filter-bar" class="hidden flex items-center gap-1.5 flex-wrap"></div>
 
-          <!-- Removed hardcoded 0% Study Dashboard strip in v3 Beta -->
+          <!-- Optional Study Dashboard strip (toggleable in Settings) -->
           
           <section id="study-dashboard-strip" class="hidden grid grid-cols-1 md:grid-cols-3 gap-3">
             <div onclick="openSettings('study')" class="glass-card rounded-2xl p-3.5 flex items-center justify-between cursor-pointer">
@@ -3028,7 +3236,7 @@
     <span class="text-[10px] text-sub font-normal">Click to restore</span>
   </button>
 
-  <!-- (Floating #thispc-window removed in Hydrogen v3.0 Beta; This PC renders in main workspace) -->
+  <!-- (Floating #thispc-window removed in Hydrogen v3.0; This PC renders in main workspace) -->
 
   <!-- ==================== PHOTO VIEWER / LIGHTBOX (FULL-RES ON DEMAND) ==================== -->
   <div id="photo-viewer-modal" class="hidden fixed inset-0 z-[72] flex flex-col bg-black/80 backdrop-blur-md">
@@ -3109,8 +3317,8 @@
             <nav id="settings-tabs" class="flex sm:flex-col gap-1 overflow-x-auto no-scrollbar"></nav>
           </div>
           <div class="hidden sm:block pt-4 border-t border-glass" style="font-size:11px;line-height:1.45;color:var(--text-muted);">
-            <div class="font-bold text-main">Hydrogen Beta</div>
-            <div id="settings-sidebar-version" class="font-mono-code" style="color:#06b6d4;font-weight:700;font-size:10.5px;">v3.0.0-beta.2</div>
+            <div class="font-bold text-main">Hydrogen</div>
+            <div id="settings-sidebar-version" class="font-mono-code" style="color:#06b6d4;font-weight:700;font-size:10.5px;">v3.0.0</div>
           </div>
         </div>
         <div class="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
@@ -3223,7 +3431,7 @@
     </div>
   </div>
 
-    <!-- v3 Beta: Command Palette Modal (Ctrl+K) -->
+    <!-- Command Palette Modal (Ctrl+K) -->
   <div id="cmd-palette-modal" onclick="if(event.target===this) closeModal('cmd-palette-modal')" class="hidden fixed inset-0 z-[82] flex items-start justify-center bg-black/50 backdrop-blur-sm p-4" style="padding-top: min(14vh, 96px);">
     <div class="glass-modal w-full max-w-xl rounded-3xl overflow-hidden flex flex-col max-h-[70vh] animate-pop">
       <div class="px-4 py-3 border-b border-glass flex items-center gap-2.5 shrink-0">
@@ -3235,7 +3443,7 @@
     </div>
   </div>
 
-  <!-- v3 Beta: Batch Rename Modal -->
+  <!-- Batch Rename Modal -->
   <div id="batch-rename-modal" onclick="if(event.target===this) closeModal('batch-rename-modal')" class="hidden fixed inset-0 z-[82] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
     <div class="glass-modal w-full max-w-2xl rounded-3xl overflow-hidden flex flex-col max-h-[82vh] animate-pop">
       <div class="px-5 py-3.5 border-b border-glass flex items-center justify-between">
@@ -3262,7 +3470,7 @@
     </div>
   </div>
 
-  <!-- v3 Beta: Keyboard Shortcut Cheat Sheet (?) -->
+  <!-- Keyboard Shortcut Cheat Sheet (?) -->
   <div id="shortcuts-modal" onclick="if(event.target===this) closeModal('shortcuts-modal')" class="hidden fixed inset-0 z-[82] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
     <div class="glass-modal w-full max-w-lg rounded-3xl overflow-hidden flex flex-col max-h-[80vh] animate-pop">
       <div class="px-5 py-3.5 border-b border-glass flex items-center justify-between">
@@ -3290,12 +3498,13 @@
 
   <!-- ==================== HYDROGEN APPLICATION SCRIPT ==================== -->
   <script>
-    const STORAGE_KEY = 'hydrogen_explorer_v3beta';
+    const STORAGE_KEY = 'hydrogen_explorer_v3';
+    const V3_LEGACY_KEY = 'hydrogen_explorer_v3beta';
     const V2_FALLBACK_KEY = 'hydrogen_explorer_v4';
     const MAX_PINNED_FOLDERS = 8;
-    const SIDEBAR_DEFAULT_WIDTH = 248;
-    const SIDEBAR_MIN_WIDTH = 185;
-    const SIDEBAR_MAX_WIDTH = 390;
+    const SIDEBAR_DEFAULT_WIDTH = 272;
+    const SIDEBAR_MIN_WIDTH = 210;
+    const SIDEBAR_MAX_WIDTH = 420;
     const SIDEBAR_SNAP_CLOSE = 115;
     const PAGE_SIZE = 50;
     const IS_NATIVE_HOST = !!(window.chrome && window.chrome.webview);
@@ -3459,6 +3668,12 @@
             refreshIcons('sidebar', 'organized-hub-wrap');
           }
           if (msg.data.battery) state.batteryStats = msg.data.battery;
+        } else if (msg.event === 'windowsThemeChanged' && msg.data) {
+          state.windowsTheme = msg.data;
+          if (state.theme === 'windows') {
+            applyAppearance();
+            if (!document.getElementById('settings-modal').classList.contains('hidden')) renderSettingsModal();
+          }
         } else if (msg.event === 'windowState' && msg.data) {
           syncNativeMaximizeIcon(!!msg.data.isMaximized);
           syncFullscreenButton(!!msg.data.isFullscreen);
@@ -3500,6 +3715,7 @@
     ];
 
     const THEMES = [
+      { id: 'windows', name: 'Windows 11', desc: 'System Light/Dark & Accent', grad: 'linear-gradient(135deg, #202020 0%, #202020 48%, #0067c0 48%, #4cc2ff 100%)' },
       { id: 'light', name: 'Light', desc: 'Crisp Silver-White', grad: 'linear-gradient(135deg, #dbeafe, #ffffff)' },
       { id: 'dark', name: 'Dark', desc: 'Cosmic Navy', grad: 'linear-gradient(135deg, #1e293b, #070b14)' },
       { id: 'eye-comfort', name: 'Eye Comfort', desc: 'Warm Paper', grad: 'linear-gradient(135deg, #f5d08a, #fef6e4)' },
@@ -3576,6 +3792,7 @@
       isResizingSidebar: false,
       quickAccessCollapsed: false,
       pinnedCollapsed: false,
+      organizedCollapsed: false,
       organizedTree: null,
       expandedTreePaths: [],
       treeExpandInit: false,
@@ -3666,10 +3883,17 @@
       batteryStats: null,
       backgroundApps: [],
       backgroundAppsLoading: false,
-      // v3.0 Beta state
-      appVersion: '3.0.0-beta.2',
-      uiPhase: 'v3-beta',
+      // v3.0 stable state
+      appVersion: '3.0.0',
+      uiPhase: 'v3',
       hasV2Backup: true,
+      windowsTheme: {
+        isDark: typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)').matches : true,
+        accentHex: '#4cc2ff',
+        accentHoverHex: '#70d0ff',
+        accentLightHex: '#0067c0',
+        accentLightHoverHex: '#1876cc'
+      },
       canUndo: false,
       activeTagFilter: 'all',
       pathEditMode: false,
@@ -3707,7 +3931,7 @@
       'autoRefreshScreenshots', 'showFileExtensions', 'showFilePathOnClick', 'examName', 'examDate',
       'scratchpad', 'gesturesEnabled', 'trackpadSwipeEnabled',
       'marqueeEnabled', 'sidebarOpen', 'sidebarWidth', 'quickAccessCollapsed',
-      'pinnedCollapsed', 'expandedTreePaths', 'treeExpandInit', 'viewMode', 'sortBy', 'sortDir',
+      'pinnedCollapsed', 'organizedCollapsed', 'expandedTreePaths', 'treeExpandInit', 'viewMode', 'sortBy', 'sortDir',
       'groupByFolder', 'customQuickAccessFolders', 'excludedFolders', 'hideTinyPdfs', 'pinnedFiles'
     ];
 
@@ -3731,7 +3955,9 @@
 
     function loadState() {
       try {
-        const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(V2_FALLBACK_KEY);
+        const raw = localStorage.getItem(STORAGE_KEY)
+          || localStorage.getItem(V3_LEGACY_KEY)
+          || localStorage.getItem(V2_FALLBACK_KEY);
         if (raw) applyLoadedStateObj(JSON.parse(raw));
       } catch (e) {}
     }
@@ -3748,16 +3974,52 @@
       if (IS_NATIVE_HOST) {
         clearTimeout(_settingsSaveDebounce);
         _settingsSaveDebounce = setTimeout(() => {
-          hostCall('settings.save', { phase: 'v3-beta', json }).catch(() => {});
+          hostCall('settings.save', { phase: 'v3', json }).catch(() => {});
         }, 200);
       }
     }
 
     // =========================================================================
-    // THEME, LIQUID GLASS, OPACITY & THUMBNAIL SIZE CONTROLS
+    // THEME, WINDOWS 11 FLUENT SYNC, LIQUID GLASS, OPACITY & SLIDER PROGRESS
     // =========================================================================
+    const LIGHT_THEME_IDS = new Set(['light', 'eye-comfort', 'lavender-mist', 'rose-quartz', 'sepia-paper', 'mesa-editorial']);
+    let _lastSyncedHostSurface = '';
+
+    function getEffectiveWindowsIsDark() {
+      if (IS_NATIVE_HOST && state.windowsTheme && typeof state.windowsTheme.isDark === 'boolean') {
+        return state.windowsTheme.isDark;
+      }
+      if (typeof window.matchMedia === 'function') {
+        return window.matchMedia('(prefers-color-scheme: dark)').matches;
+      }
+      return true;
+    }
+
+    function updateRangeFill(el) {
+      if (!el || el.type !== 'range') return;
+      const min = Number(el.min || 0);
+      const max = Number(el.max || 100);
+      const val = Number(el.value || min);
+      const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
+      el.style.setProperty('--range-pct', `${pct.toFixed(1)}%`);
+    }
+
+    function syncAllRangeFills(root = document) {
+      root.querySelectorAll?.('input[type="range"]').forEach(updateRangeFill);
+    }
+
     function applyAppearance() {
       document.documentElement.setAttribute('data-theme', state.theme);
+      const winIsDark = getEffectiveWindowsIsDark();
+      document.documentElement.setAttribute('data-win-mode', winIsDark ? 'dark' : 'light');
+
+      if (state.windowsTheme) {
+        if (state.windowsTheme.accentHex) document.documentElement.style.setProperty('--win-accent-dark', state.windowsTheme.accentHex);
+        if (state.windowsTheme.accentHoverHex) document.documentElement.style.setProperty('--win-accent-dark-hover', state.windowsTheme.accentHoverHex);
+        if (state.windowsTheme.accentLightHex) document.documentElement.style.setProperty('--win-accent-light', state.windowsTheme.accentLightHex);
+        if (state.windowsTheme.accentLightHoverHex) document.documentElement.style.setProperty('--win-accent-light-hover', state.windowsTheme.accentLightHoverHex);
+      }
+
       const ultraFast = !!state.ultraFastMode;
       document.documentElement.setAttribute('data-perf', ultraFast ? 'ultra' : 'normal');
       document.body.classList.toggle('ultra-fast-mode', ultraFast);
@@ -3781,6 +4043,27 @@
       document.documentElement.setAttribute('data-grid-cols', String(cols));
       document.body.classList.toggle('low-ram-mode', state.lowRamMode);
       syncHeaderThemeControls();
+
+      if (IS_NATIVE_HOST) {
+        const isLight = state.theme === 'windows' ? !winIsDark : LIGHT_THEME_IDS.has(state.theme);
+        const bgHex = getComputedStyle(document.documentElement).getPropertyValue('--bg-base').trim() || (isLight ? '#f3f3f3' : '#202020');
+        const sig = `${isLight ? 'L' : 'D'}:${bgHex}`;
+        if (sig !== _lastSyncedHostSurface) {
+          _lastSyncedHostSurface = sig;
+          hostCall('app.setHostSurfaceTheme', { bgHex, isLight }).catch(() => {});
+        }
+      }
+    }
+
+    if (typeof window.matchMedia === 'function') {
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      const onMqChange = (ev) => {
+        if (!IS_NATIVE_HOST) {
+          state.windowsTheme = { ...(state.windowsTheme || {}), isDark: !!ev.matches };
+          if (state.theme === 'windows') applyAppearance();
+        }
+      };
+      if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onMqChange);
     }
 
     async function setUltraFastMode(enabled) {
@@ -3892,7 +4175,11 @@
       }
       _wasDesktopSidebarMode = isDesktop;
 
-      sb.style.width = `${state.sidebarWidth}px`;
+      const safeDesktopWidth = Math.max(
+        SIDEBAR_MIN_WIDTH,
+        Math.min(state.sidebarWidth, Math.max(SIDEBAR_MIN_WIDTH, window.innerWidth - 360))
+      );
+      sb.style.width = `${isDesktop ? safeDesktopWidth : Math.min(state.sidebarWidth, Math.max(220, window.innerWidth - 36))}px`;
       if (isDesktop) {
         sb.classList.toggle('hidden', !state.sidebarOpen);
         sb.classList.remove('is-drawer-closed');
@@ -3929,9 +4216,10 @@
     function toggleSidebarSection(which) {
       if (which === 'quick') state.quickAccessCollapsed = !state.quickAccessCollapsed;
       else if (which === 'pinned') state.pinnedCollapsed = !state.pinnedCollapsed;
+      else if (which === 'organized') state.organizedCollapsed = !state.organizedCollapsed;
       persistState();
       renderSidebar();
-      lucide.createIcons();
+      refreshIcons('sidebar');
     }
 
     (function initSidebarResizer() {
@@ -3940,11 +4228,32 @@
       const pill = document.getElementById('sidebar-width-pill');
       let startX = 0, startW = SIDEBAR_DEFAULT_WIDTH, liveW = SIDEBAR_DEFAULT_WIDTH;
 
+      function finishSidebarResize(commit) {
+        if (!state.isResizingSidebar) return;
+        state.isResizingSidebar = false;
+        resizer.classList.remove('resizing');
+        document.body.classList.remove('is-resizing-sidebar');
+        pill.classList.add('hidden');
+        if (!commit) {
+          applySidebarLayout();
+          return;
+        }
+        if (liveW < SIDEBAR_SNAP_CLOSE) {
+          state.sidebarOpen = false;
+          applySidebarLayout(); persistState();
+          showToast('Sidebar hidden — press Ctrl+B to restore', 'info');
+        } else {
+          setSidebarWidth(liveW);
+        }
+      }
+
       resizer.addEventListener('mousedown', (e) => {
         if (e.button !== 0) return;
         e.preventDefault(); e.stopPropagation();
         state.isResizingSidebar = true;
-        startX = e.clientX; startW = state.sidebarWidth; liveW = startW;
+        startX = e.clientX;
+        startW = Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, state.sidebarWidth));
+        liveW = startW;
         resizer.classList.add('resizing');
         document.body.classList.add('is-resizing-sidebar');
         pill.textContent = `${liveW}px`;
@@ -3955,6 +4264,10 @@
 
       window.addEventListener('mousemove', (e) => {
         if (!state.isResizingSidebar) return;
+        if ((e.buttons & 1) === 0) {
+          finishSidebarResize(true);
+          return;
+        }
         const rawW = startW + (e.clientX - startX);
         liveW = Math.max(80, Math.min(SIDEBAR_MAX_WIDTH, Math.round(rawW)));
         sb.style.width = `${Math.max(SIDEBAR_MIN_WIDTH, liveW)}px`;
@@ -3963,36 +4276,46 @@
         pill.style.top = `${e.clientY - 14}px`;
       });
 
-      window.addEventListener('mouseup', () => {
-        if (!state.isResizingSidebar) return;
-        state.isResizingSidebar = false;
-        resizer.classList.remove('resizing');
-        document.body.classList.remove('is-resizing-sidebar');
-        pill.classList.add('hidden');
-        if (liveW < SIDEBAR_SNAP_CLOSE) {
-          state.sidebarOpen = false;
-          applySidebarLayout(); persistState();
-          showToast('Sidebar hidden — press Ctrl+B to restore', 'info');
-        } else {
-          setSidebarWidth(liveW);
-        }
-      });
+      window.addEventListener('mouseup', () => finishSidebarResize(true));
+      window.addEventListener('blur', () => finishSidebarResize(false));
+      document.addEventListener('visibilitychange', () => { if (document.hidden) finishSidebarResize(false); });
 
       resizer.addEventListener('dblclick', (e) => { e.stopPropagation(); setSidebarWidth(SIDEBAR_DEFAULT_WIDTH); });
       window.addEventListener('resize', applySidebarLayout);
     })();
 
     // =========================================================================
-    // WINDOWS 11 CONTROLS & TRUE NATIVE FULL SCREEN
+    // WINDOWS 11 CONTROLS & TRUE NATIVE FULL SCREEN (WITH DRAG THRESHOLD)
     // =========================================================================
+    let _titleDragPending = null;
+    let _lastMaximizeToggleMs = 0;
+
     function onTitleBarMouseDown(e) {
       if (!IS_NATIVE_HOST || e.button !== 0) return;
       if (e.target.closest('button, input, select, a, nav, label, #subfolders-popover, #filter-pills')) return;
-      hostCall('window.startDrag').catch(() => {});
+      _titleDragPending = { x: e.clientX, y: e.clientY };
     }
+
+    window.addEventListener('mousemove', (e) => {
+      if (!_titleDragPending) return;
+      if ((e.buttons & 1) === 0) {
+        _titleDragPending = null;
+        return;
+      }
+      if (Math.hypot(e.clientX - _titleDragPending.x, e.clientY - _titleDragPending.y) >= 6) {
+        _titleDragPending = null;
+        hostCall('window.startDrag').catch(() => {});
+      }
+    });
+
+    window.addEventListener('mouseup', () => { _titleDragPending = null; });
+    window.addEventListener('blur', () => { _titleDragPending = null; });
 
     function onTitleBarDoubleClick(e) {
       if (e.target.closest('button, input, select, a, nav, label, #subfolders-popover, #filter-pills')) return;
+      const now = Date.now();
+      if (now - _lastMaximizeToggleMs < 350) return;
+      _lastMaximizeToggleMs = now;
       toggleMaximizeMainApp();
     }
 
@@ -4534,17 +4857,19 @@
             ${ufActive ? `<div class="flex flex-wrap gap-1.5 pt-0.5">${ufChips.map(c => `<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-400">${c}</span>`).join('')}</div>` : ''}
           </div>
 
-          <!-- App Theme (12 Presets) -->
+          <!-- App Theme (${THEMES.length} Presets) -->
           <div class="space-y-2.5">
             <label class="text-xs font-bold uppercase tracking-wider text-dim">App Theme (${THEMES.length} Presets)</label>
             <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-              ${THEMES.map(t => `
+              ${THEMES.map(t => {
+                const sub = t.id === 'windows' ? `System (${getEffectiveWindowsIsDark() ? 'Dark' : 'Light'})` : t.desc;
+                return `
                 <button onclick="setQuickTheme('${t.id}')" class="text-left p-2.5 rounded-xl glass-card ${state.theme===t.id?'ring-2 ring-blue-500 border-blue-400':''}">
                   <div class="h-7 rounded-lg mb-1.5 border border-glass shadow-sm" style="background:${t.grad};"></div>
                   <p class="text-xs font-bold text-main truncate">${t.name}</p>
-                  <p class="text-[10px] text-sub truncate">${t.desc}</p>
-                </button>
-              `).join('')}
+                  <p class="text-[10px] text-sub truncate">${sub}</p>
+                </button>`;
+              }).join('')}
             </div>
           </div>
 
@@ -4586,7 +4911,7 @@
               <div><p class="text-xs font-semibold text-main">Frosted Glass Blur Effect</p><p class="text-[10.5px] text-dim">Backdrop blur radius (${state.glassBlur}px)</p></div>
               ${renderSwitchHtml(state.frostedBlurEnabled, 'state.frostedBlurEnabled=!state.frostedBlurEnabled; applyAppearance(); persistState(); renderSettingsModal();')}
             </div>
-            <input type="range" min="0" max="40" value="${state.glassBlur}" oninput="state.glassBlur=Number(this.value); state.frostedBlurEnabled=state.glassBlur>0; applyAppearance(); persistState(); document.getElementById('blur-val-lbl').textContent=state.glassBlur+'px';" onchange="renderSettingsModal()" class="w-full" />
+            <input type="range" min="0" max="40" value="${state.glassBlur}" oninput="updateRangeFill(this); state.glassBlur=Number(this.value); state.frostedBlurEnabled=state.glassBlur>0; applyAppearance(); persistState(); document.getElementById('blur-val-lbl').textContent=state.glassBlur+'px';" onchange="renderSettingsModal()" class="w-full" />
             <div class="flex items-center justify-between text-[11px] text-sub">
               <span>Blur Intensity</span>
               <span id="blur-val-lbl" class="font-mono-code font-bold text-blue-400">${state.glassBlur}px</span>
@@ -4598,7 +4923,7 @@
               </div>
               <div class="flex items-center gap-2 text-[10px] text-dim">
                 <span>Clear</span>
-                <input type="range" min="35" max="96" value="${state.surfaceOpacity}" oninput="state.surfaceOpacity=Number(this.value); applyAppearance(); persistState(); document.getElementById('opacity-val-lbl').textContent=state.surfaceOpacity+'%';" class="flex-1" />
+                <input type="range" min="35" max="96" value="${state.surfaceOpacity}" oninput="updateRangeFill(this); state.surfaceOpacity=Number(this.value); applyAppearance(); persistState(); document.getElementById('opacity-val-lbl').textContent=state.surfaceOpacity+'%';" class="flex-1" />
                 <span>Solid</span>
               </div>
             </div>
@@ -4617,7 +4942,7 @@
               </div>
               <div>
                 <label class="text-[11px] font-semibold text-sub block mb-1">Thumbnail Size (<span id="thumb-sz-lbl" class="text-blue-400 font-mono-code">${state.thumbSize}px</span>)</label>
-                <input type="range" min="100" max="240" step="4" value="${state.thumbSize}" oninput="state.thumbSize=Number(this.value); applyAppearance(); persistState(); document.getElementById('thumb-sz-lbl').textContent=state.thumbSize+'px';" class="w-full mt-1" />
+                <input type="range" min="100" max="240" step="4" value="${state.thumbSize}" oninput="updateRangeFill(this); state.thumbSize=Number(this.value); applyAppearance(); persistState(); document.getElementById('thumb-sz-lbl').textContent=state.thumbSize+'px';" class="w-full mt-1" />
               </div>
               <div>
                 <label class="text-[11px] font-semibold text-sub block mb-1">Default File Sorting</label>
@@ -4673,14 +4998,14 @@
             </div>
           </div>
 
-          <!-- Version & Safe Rollback to v2 Classic -->
+          <!-- Version & PDF Integration -->
           <div class="p-3.5 rounded-2xl glass-card space-y-2.5">
             <div class="flex items-center justify-between gap-3 flex-wrap">
               <div>
-                <p class="text-xs font-extrabold text-main flex items-center gap-2">Hydrogen v${escapeHtml(state.appVersion)} <span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-blue-500/15 text-blue-400 border border-blue-500/25">BETA</span></p>
-                <p class="text-[11px] text-sub">Settings &amp; data stay separate from v2 Classic (${state.hasV2Backup ? 'v2 DB backup ready' : 'switch anytime'})</p>
+                <p class="text-xs font-extrabold text-main">Hydrogen v${escapeHtml(state.appVersion)}</p>
+                <p class="text-[11px] text-sub">Stable desktop release · Low-RAM Study File Organizer</p>
               </div>
-              <button onclick="switchUiPhase('v2-classic')" class="px-3 py-1.5 rounded-lg text-[11px] font-bold border border-amber-500/30 bg-amber-500/15 text-amber-500 hover:opacity-90">Switch Back to v2 Classic</button>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-500 border border-emerald-500/30">Stable</span>
             </div>
             <div class="flex items-center justify-between gap-2 pt-2 border-t border-glass text-[11px] text-sub flex-wrap">
               <span>Uranium Docs PDF integration</span>
@@ -4727,7 +5052,7 @@
               <p class="text-xs font-bold text-main">Auto-Trim RAM Limit: <span id="settings-ram-limit-label" class="font-mono-code text-blue-400">${state.ramLimitMb || 300} MB</span></p>
               <p class="text-[11px] text-sub">Automatically evicts thumbnail cache above this limit</p>
             </div>
-            <input type="range" min="200" max="600" step="25" value="${state.ramLimitMb || 300}" oninput="document.getElementById('settings-ram-limit-label').textContent=this.value+' MB'" onchange="saveRamLimitMb(Number(this.value))" class="w-40" />
+            <input type="range" min="200" max="600" step="25" value="${state.ramLimitMb || 300}" oninput="updateRangeFill(this); document.getElementById('settings-ram-limit-label').textContent=this.value+' MB'" onchange="saveRamLimitMb(Number(this.value))" class="w-40" />
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div class="p-4 rounded-2xl glass-card space-y-2">
@@ -4796,7 +5121,7 @@
             <p class="text-sub">• <kbd class="h2-kbd">F2</kbd> Rename selected file or folder</p>
             <p class="text-sub">• <kbd class="h2-kbd">F11</kbd> Toggle Native Full Screen</p>
             <p class="text-sub">• <kbd class="h2-kbd">Ctrl+K</kbd> Command Palette · <kbd class="h2-kbd">/</kbd> Focus Search</p>
-            <p class="text-sub">• <kbd class="h2-kbd">Ctrl+Shift+T</kbd> Cycle Theme (Light / Dark / Eye Comfort / Deep Black)</p>
+            <p class="text-sub">• <kbd class="h2-kbd">Ctrl+Shift+T</kbd> Cycle Theme (Windows 11 / Light / Dark / Eye Comfort / Deep Black)</p>
             <p class="text-sub">• <kbd class="h2-kbd">Ctrl+B</kbd> Toggle Sidebar</p>
             <p class="text-sub">• <kbd class="h2-kbd">Backspace</kbd> Navigate Back / Up</p>
             <p class="text-sub">• <kbd class="h2-kbd">Esc</kbd> or click backdrop to close any popup</p>
@@ -4805,6 +5130,7 @@
       }
 
       if (switchedTab) body.scrollTop = 0;
+      syncAllRangeFills(body);
       updateSettingsCacheFooter();
       refreshIcons('settings-modal');
     }
@@ -5442,9 +5768,32 @@
       } catch (e) {}
     }
 
+    function toggleAllTreeNodes() {
+      const tree = getCurrentOrganizedTree();
+      if (!tree) return;
+      const expandablePaths = [];
+      const collect = (node) => {
+        const ch = Array.isArray(node?.children) ? node.children : [];
+        if (ch.length && node.path) {
+          expandablePaths.push(node.path);
+          ch.forEach(collect);
+        }
+      };
+      (tree.children || []).forEach(collect);
+      if (!expandablePaths.length) return;
+      const anyCollapsed = expandablePaths.some(p => !isTreePathExpanded(p));
+      state.expandedTreePaths = anyCollapsed ? expandablePaths : [];
+      state.organizedCollapsed = false;
+      persistState();
+      renderSidebar();
+      refreshIcons('sidebar');
+    }
+
     function renderOrganizedTree() {
       const container = document.getElementById('sidebar-organized-tree');
       const section = document.getElementById('sidebar-organized-section');
+      const orgCountEl = document.getElementById('sidebar-organized-count');
+      const orgChev = document.getElementById('org-chevron');
       if (!container || !section) return;
 
       const tree = IS_NATIVE_HOST
@@ -5462,15 +5811,21 @@
       }
       section.classList.remove('hidden');
 
+      if (orgCountEl) orgCountEl.textContent = `${Number(tree.count || 0)}`;
+      if (orgChev) orgChev.setAttribute('data-lucide', state.organizedCollapsed ? 'chevron-right' : 'chevron-down');
+      container.classList.toggle('hidden', !!state.organizedCollapsed);
+      if (state.organizedCollapsed) return;
+
       const activeNorm = state.currentFolderId ? normalizeTreePath(state.currentFolderId) : '';
       const rootKey = domKey(tree.path || 'study-vault');
       const isRootActive = activeNorm && tree.path && activeNorm === normalizeTreePath(tree.path);
-      const folderSvg = `<svg class="w-4 h-4 shrink-0" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M2.5 5.5A1.75 1.75 0 0 1 4.25 3.75h3.58c.46 0 .91.18 1.24.51l1.02 1.02c.16.16.38.25.6.25h5.06A1.75 1.75 0 0 1 17.5 7.28v7.47a1.75 1.75 0 0 1-1.75 1.75H4.25A1.75 1.75 0 0 1 2.5 14.75V5.5Z" fill="#facc15" stroke="#eab308" stroke-width="0.9"/><path d="M2.5 7.5h15v7.25a1.75 1.75 0 0 1-1.75 1.75H4.25A1.75 1.75 0 0 1 2.5 14.75V7.5Z" fill="#fde047" fill-opacity="0.7"/></svg>`;
+      const chevronSvg = (open) => `<svg class="h2-tree-chevron ${open ? 'is-open' : ''}" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+      const folderSvg = (accentColor = '#f59e0b', fillColor = '#fbbf24') => `<svg class="h2-tree-folder-ico" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M2.5 5.5A1.75 1.75 0 0 1 4.25 3.75h3.58c.46 0 .91.18 1.24.51l1.02 1.02c.16.16.38.25.6.25h5.06A1.75 1.75 0 0 1 17.5 7.28v7.47a1.75 1.75 0 0 1-1.75 1.75H4.25A1.75 1.75 0 0 1 2.5 14.75V5.5Z" fill="${fillColor}" stroke="${accentColor}" stroke-width="0.9"/><path d="M2.5 7.8h15v6.95a1.75 1.75 0 0 1-1.75 1.75H4.25A1.75 1.75 0 0 1 2.5 14.75V7.8Z" fill="${fillColor}" fill-opacity="0.72"/></svg>`;
 
       let html = `
-        <div onclick="openTreeFolderByKey('${rootKey}')" ${makeSidebarDropAttrs(rootKey, tree.name || 'All Organized Files')} class="h2-tree-row is-root ${isRootActive ? 'is-active' : ''}" title="${escapeHtml(tree.path || 'All Organized Files')}">
-          <span class="flex items-center gap-2 min-w-0">
-            ${folderSvg}
+        <div onclick="openTreeFolderByKey('${rootKey}')" ${makeSidebarDropAttrs(rootKey, tree.name || 'All Organized Files')} class="h2-tree-row is-root ${isRootActive ? 'is-active' : ''}" title="${escapeHtml(tree.path || 'All Organized Files')} (${Number(tree.count || 0)} files)">
+          <span class="flex items-center gap-2 min-w-0 flex-1">
+            ${folderSvg('#d97706', '#facc15')}
             <span class="truncate">${escapeHtml(tree.name || 'All Organized Files')}</span>
           </span>
           <span class="h2-tree-badge">${Number(tree.count || 0)}</span>
@@ -5483,25 +5838,33 @@
         const expanded = hasChildren && isTreePathExpanded(node.path);
         const isAct = activeNorm && node.path && activeNorm === normalizeTreePath(node.path);
         const k = domKey(node.path);
-        const padLeft = 10 + (depth * 14);
-        const indicator = hasChildren
-          ? `<span onclick="event.stopPropagation(); toggleTreeNodeByKey('${k}')" class="h2-tree-toggle" title="${expanded ? 'Collapse' : 'Expand'}">${expanded ? '▾' : '▸'}</span>`
-          : `<span class="h2-tree-dot" aria-hidden="true">•</span>`;
+        const count = Number(node.count || 0);
+        const isSubject = depth === 0;
+        const rowClasses = `h2-tree-row ${isSubject ? 'is-subject' : ''} ${isAct ? 'is-active' : ''}`;
+        const leadIcon = hasChildren
+          ? `<span onclick="event.stopPropagation(); toggleTreeNodeByKey('${k}')" class="h2-tree-toggle" title="${expanded ? 'Collapse' : 'Expand'}">${chevronSvg(expanded)}</span>`
+          : (isSubject ? folderSvg('#3b82f6', '#60a5fa') : '');
+        const badgeHtml = (isSubject || hasChildren)
+          ? `<span class="h2-tree-badge">${count}</span>`
+          : `<span class="h2-tree-leaf-count">${count}</span>`;
 
         html += `
-          <div onclick="openTreeFolderByKey('${k}')" ${makeSidebarDropAttrs(k, node.name)} style="padding-left:${padLeft}px;" class="h2-tree-row ${isAct ? 'is-active' : ''}" title="${escapeHtml(node.name)}">
+          <div onclick="openTreeFolderByKey('${k}')" ${makeSidebarDropAttrs(k, node.name)} class="${rowClasses}" title="${escapeHtml(node.name)} (${count} ${count === 1 ? 'file' : 'files'})">
             <span class="flex items-center gap-1.5 min-w-0 flex-1">
-              ${indicator}
+              ${leadIcon}
+              ${hasChildren && isSubject ? folderSvg('#d97706', '#fbbf24') : ''}
               <span class="truncate">${escapeHtml(node.name)}</span>
             </span>
-            <span class="h2-tree-badge">${Number(node.count || 0)}</span>
+            ${badgeHtml}
           </div>
         `;
 
         if (expanded) {
+          html += `<div class="h2-tree-children ${depth >= 1 ? 'is-depth-deep' : ''}">`;
           for (const ch of children) {
             renderNode(ch, depth + 1);
           }
+          html += `</div>`;
         }
       };
 
@@ -6327,7 +6690,16 @@
         bodyParts.push(renderTableRowsHtml(files, showFolderCol));
       }
       return `
-        <table class="w-full text-left text-xs">
+        <table class="h2-explorer-table text-left text-xs">
+          <colgroup>
+            <col style="width:36px;" />
+            <col />
+            ${showFolderCol ? `<col style="width:150px;" />` : ''}
+            <col style="width:82px;" />
+            <col style="width:94px;" />
+            <col style="width:108px;" />
+            <col style="width:76px;" />
+          </colgroup>
           <thead>
             <tr class="border-b border-glass" style="background:rgba(var(--panel-rgb),0.28);">
               <th class="py-2 pl-3.5 w-9"></th>
@@ -8537,8 +8909,16 @@
       const totalMb = state.ramStats?.webViewMb ? (val + Number(state.ramStats.webViewMb)) : val;
       const fR = document.getElementById('footer-ram-mb');
       if (fR) fR.textContent = `${val.toFixed(0)} MB`;
+      const ramLimit = Math.max(100, Number(state.ramLimitMb || 300));
+      const ramColor = val > ramLimit ? '#ef4444' : val >= (ramLimit * 0.72) ? '#f59e0b' : '#22c55e';
       const fDot = document.getElementById('footer-ram-dot');
-      if (fDot) fDot.style.background = val > (state.ramLimitMb || 300) ? '#ef4444' : val >= 200 ? '#f59e0b' : '#22c55e';
+      if (fDot) fDot.style.background = ramColor;
+      const fMeter = document.getElementById('footer-ram-meter-fill');
+      if (fMeter) {
+        const pct = Math.max(6, Math.min(100, (val / ramLimit) * 100));
+        fMeter.style.width = `${pct.toFixed(1)}%`;
+        fMeter.style.background = ramColor;
+      }
       const sR = document.getElementById('settings-ram-total'); if (sR) sR.textContent = `${val.toFixed(1)} MB`;
       const sSys = document.getElementById('settings-ram-sys');
       if (sSys && state.ramStats && state.ramStats.systemTotalGb > 0) {
@@ -8675,7 +9055,7 @@
 
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 't') {
         e.preventDefault();
-        const cycle = ['light', 'dark', 'eye-comfort', 'deep-black'];
+        const cycle = ['windows', 'light', 'dark', 'eye-comfort', 'deep-black'];
         const curIdx = cycle.indexOf(state.theme);
         const nextTheme = cycle[(curIdx + 1) % cycle.length];
         setQuickTheme(nextTheme);
@@ -8805,7 +9185,7 @@
 
 
     // =========================================================================
-    // HYDROGEN v3.0 BETA — NEW FEATURES, ROLLBACK & HELPERS
+    // HYDROGEN v3.0 — TOOLS, COMMAND PALETTE & HELPERS
     // =========================================================================
     window.addEventListener('error', (ev) => {
       if (!_bootComplete) showBootRecovery(ev.message || 'Unexpected startup error');
@@ -8827,7 +9207,7 @@
         return;
       }
       try {
-        showToast(phase === 'v2-classic' ? 'Switching back to Hydrogen v2.0 Classic...' : 'Opening Hydrogen v3.0 Beta...', 'info');
+        showToast(phase === 'v2-classic' ? 'Switching to Hydrogen v2.0 Classic...' : 'Opening Hydrogen v3.0...', 'info');
         await hostCall('app.setUiPhase', { phase });
       } catch (e) {
         showToast('Phase switch failed: ' + (e?.message || e), 'danger');
@@ -8972,8 +9352,7 @@
         { label: 'Toggle Ultra-Fast Mode', hint: 'FX', icon: 'gauge', run: () => setUltraFastMode(!state.ultraFastMode) },
         { label: 'Toggle Fullscreen', hint: 'F11', icon: 'maximize-2', run: () => toggleFullscreenApp() },
         { label: 'Keyboard Shortcuts', hint: '?', icon: 'keyboard', run: () => openShortcutsModal() },
-        { label: 'Open Settings', hint: 'Preferences', icon: 'settings', run: () => openSettings('appearance') },
-        { label: 'Switch Back to v2.0 Classic', hint: 'Rollback', icon: 'history', run: () => switchUiPhase('v2-classic') }
+        { label: 'Open Settings', hint: 'Preferences', icon: 'settings', run: () => openSettings('appearance') }
       ];
       const folders = (state.pinnedFolders || []).map(p => ({
         label: `Pinned: ${p.name}`, hint: 'Folder', icon: 'pin', run: () => openFolder(p.path)
@@ -9314,16 +9693,15 @@
     // Safe stub so removed floating #thispc-window never throws
     function renderThisPC() {}
 
-    async function switchToHydrogenV3Beta() {
+    async function switchToHydrogenV3() {
       if (!IS_NATIVE_HOST) {
         showToast('UI phase switching runs inside the Hydrogen desktop app.', 'info');
         return;
       }
       try {
-        showToast('Switching to Hydrogen v3.0 Beta (v2 stays backed up)...', 'info');
-        await hostCall('app.setUiPhase', { phase: 'v3-beta' });
+        await hostCall('app.setUiPhase', { phase: 'v3' });
       } catch (e) {
-        showToast('Could not switch to v3 Beta: ' + (e?.message || e), 'danger');
+        showToast('Could not switch UI phase: ' + (e?.message || e), 'danger');
       }
     }
 
@@ -9337,13 +9715,16 @@
 
       if (IS_NATIVE_HOST) {
         try {
-          const boot = await hostCall('app.bootstrap', { phase: 'v3-beta' });
+          const boot = await hostCall('app.bootstrap', { phase: 'v3' });
+          if (boot.windowsTheme) {
+            state.windowsTheme = boot.windowsTheme;
+          }
           if (boot.uiStateJson) {
             try { applyLoadedStateObj(JSON.parse(boot.uiStateJson)); } catch (e) {}
           }
           if (boot.versionInfo) {
             state.appVersion = boot.versionInfo.hostVersion || state.appVersion;
-            state.uiPhase = boot.versionInfo.uiPhase || 'v3-beta';
+            state.uiPhase = boot.versionInfo.uiPhase || 'v3';
             state.hasV2Backup = !!boot.versionInfo.hasV2Backup;
             const sv = document.getElementById('settings-sidebar-version');
             if (sv) sv.textContent = 'v' + state.appVersion;
