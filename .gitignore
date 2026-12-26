@@ -1,0 +1,39 @@
+# Build outputs & IDE caches
+bin/
+obj/
+.vs/
+.vscode/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+publish/
+dist/
+build/
+
+# Backups, logs & temporary artifacts
+.agent-backups/
+*.log
+build.log
+*.bak
+*.tmp
+*.swp
+~$*
+
+# Secrets & environment files
+.env
+.env.*
+*.pfx
+*.key
+*.pem
+secrets.json
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Python / Node leftovers (if any)
+node_modules/
+__pycache__/
+.venv/

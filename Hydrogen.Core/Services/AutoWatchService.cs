@@ -1,0 +1,891 @@
+using System.Collections.Concurrent;
+using Hydrogen.Core.Data;
+using Hydrogen.Core.Models;
+
+namespace Hydrogen.Core.Services;
+
+/// <summary>
+/// Zero-CPU background FileSystemWatcher organizer that matches multi-level AND/OR keyword rules,
+/// waits safely for browser write locks to clear, and logs every move for 1-click Undo.
+/// </summary>
+public sealed class AutoWatchService : IDisposable
+{
+    private static readonly HashSet<string> TempExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".crdownload", ".part", ".tmp", ".opdownload", ".download", ".partial"
+    };
+
+    private readonly DatabaseService _database;
+    private readonly FileSystemService _fileSystem;
+    private readonly UndoService _undoService;
+    private readonly object _watcherLock = new();
+    private readonly List<FileSystemWatcher> _watchers = new();
+    private readonly List<AutoWatchEngineWatcherInfo> _watcherInfos = new();
+    private readonly ConcurrentDictionary<string, byte> _inFlightPaths = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, DateTime> _retryCooldowns = new(StringComparer.OrdinalIgnoreCase);
+
+    private bool _isEnabled;
+    private bool _disposed;
+    private string? _lastError;
+    private string? _lastOrganizedSummary;
+
+    public AutoWatchService(
+        DatabaseService database,
+        FileSystemService fileSystem,
+        UndoService undoService)
+    {
+        _database = database;
+        _fileSystem = fileSystem;
+        _undoService = undoService;
+    }
+
+    public event EventHandler<AutoWatchHistoryEntry>? FileOrganized;
+    public event EventHandler<bool>? EnabledStateChanged;
+
+    public bool IsEnabled => _isEnabled;
+
+    public AutoWatchEngineStatus GetEngineStatus()
+    {
+        lock (_watcherLock)
+        {
+            return new AutoWatchEngineStatus(
+                IsEnabled: _isEnabled,
+                ActiveWatcherCount: _watchers.Count,
+                InFlightCount: _inFlightPaths.Count,
+                LastOrganizedSummary: _lastOrganizedSummary,
+                LastError: _lastError,
+                Watchers: _watcherInfos.ToList());
+        }
+    }
+
+    public void SetEnabled(bool enabled)
+    {
+        if (_isEnabled == enabled && _watchers.Count > 0 == enabled)
+        {
+            return;
+        }
+
+        _isEnabled = enabled;
+        if (enabled)
+        {
+            ReloadWatchers();
+        }
+        else
+        {
+            StopAllWatchers();
+        }
+
+        EnabledStateChanged?.Invoke(this, _isEnabled);
+    }
+
+    public void ReloadWatchers()
+    {
+        lock (_watcherLock)
+        {
+            StopWatchersInternal();
+            _lastError = null;
+            if (_disposed || !_isEnabled)
+            {
+                foreach (var src in _database.GetAutoWatchSources())
+                {
+                    _watcherInfos.Add(new AutoWatchEngineWatcherInfo(
+                        src.Id,
+                        src.FolderPath,
+                        src.IncludeSubdirectories,
+                        IsWatching: false,
+                        StatusMessage: "Engine paused"));
+                }
+                return;
+            }
+
+            foreach (var source in _database.GetAutoWatchSources())
+            {
+                if (!source.IsEnabled)
+                {
+                    _watcherInfos.Add(new AutoWatchEngineWatcherInfo(
+                        source.Id,
+                        source.FolderPath,
+                        source.IncludeSubdirectories,
+                        IsWatching: false,
+                        StatusMessage: "Source paused"));
+                    continue;
+                }
+
+                if (!Directory.Exists(source.FolderPath))
+                {
+                    _watcherInfos.Add(new AutoWatchEngineWatcherInfo(
+                        source.Id,
+                        source.FolderPath,
+                        source.IncludeSubdirectories,
+                        IsWatching: false,
+                        StatusMessage: "Folder not found"));
+                    continue;
+                }
+
+                try
+                {
+                    var watcher = new FileSystemWatcher(source.FolderPath)
+                    {
+                        IncludeSubdirectories = source.IncludeSubdirectories,
+                        NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.CreationTime,
+                        InternalBufferSize = source.IncludeSubdirectories ? 64 * 1024 : 32 * 1024
+                    };
+
+                    watcher.Created += OnFileActivity;
+                    watcher.Changed += OnFileActivity;
+                    watcher.Renamed += OnFileRenamed;
+                    watcher.Error += OnWatcherError;
+                    watcher.EnableRaisingEvents = true;
+                    _watchers.Add(watcher);
+
+                    _watcherInfos.Add(new AutoWatchEngineWatcherInfo(
+                        source.Id,
+                        source.FolderPath,
+                        source.IncludeSubdirectories,
+                        IsWatching: true,
+                        StatusMessage: source.IncludeSubdirectories
+                            ? "Listening (with subfolders)"
+                            : "Listening (folder root only)"));
+                }
+                catch (Exception ex)
+                {
+                    _lastError = $"{source.FolderPath}: {ex.Message}";
+                    _watcherInfos.Add(new AutoWatchEngineWatcherInfo(
+                        source.Id,
+                        source.FolderPath,
+                        source.IncludeSubdirectories,
+                        IsWatching: false,
+                        StatusMessage: $"Error: {ex.Message}"));
+                }
+            }
+        }
+    }
+
+    public static bool MatchesKeywordPattern(string fileName, string pattern)
+    {
+        if (string.IsNullOrWhiteSpace(fileName) || string.IsNullOrWhiteSpace(pattern))
+        {
+            return false;
+        }
+
+        if (pattern.Trim() == "*")
+        {
+            return true;
+        }
+
+        var orGroups = pattern.Split(new[] { '|', ',' }, StringSplitOptions.RemoveEmptyEntries);
+        foreach (var orGroup in orGroups)
+        {
+            var andTerms = orGroup.Split(new[] { '+', '&' }, StringSplitOptions.RemoveEmptyEntries);
+            if (andTerms.Length == 0)
+            {
+                continue;
+            }
+
+            bool allMatch = true;
+            foreach (var rawTerm in andTerms)
+            {
+                var term = rawTerm.Trim();
+                if (string.IsNullOrEmpty(term))
+                {
+                    continue;
+                }
+                if (!fileName.Contains(term, StringComparison.OrdinalIgnoreCase))
+                {
+                    allMatch = false;
+                    break;
+                }
+            }
+
+            if (allMatch)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void OnFileActivity(object sender, FileSystemEventArgs e)
+    {
+        if (!_isEnabled || _disposed)
+        {
+            return;
+        }
+        if (Directory.Exists(e.FullPath))
+        {
+            return;
+        }
+        QueueCandidate(e.FullPath, isChangedEvent: e.ChangeType == WatcherChangeTypes.Changed);
+    }
+
+    private void OnFileRenamed(object sender, RenamedEventArgs e)
+    {
+        if (!_isEnabled || _disposed)
+        {
+            return;
+        }
+        _retryCooldowns.TryRemove(e.FullPath, out _);
+        QueueCandidate(e.FullPath, isChangedEvent: false);
+    }
+
+    private void OnWatcherError(object sender, ErrorEventArgs e)
+    {
+        _lastError = e.GetException()?.Message ?? "Watcher error";
+    }
+
+    private void QueueCandidate(string fullPath, bool isChangedEvent = false)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath) ||
+            IsProtectedOrIgnoredPath(fullPath) ||
+            IsTemporaryOrHiddenName(fullPath))
+        {
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        if (isChangedEvent && _retryCooldowns.TryGetValue(fullPath, out var nextAllowed) && now < nextAllowed)
+        {
+            return;
+        }
+
+        if (_retryCooldowns.Count > 512)
+        {
+            foreach (var kv in _retryCooldowns)
+            {
+                if (now >= kv.Value)
+                {
+                    _retryCooldowns.TryRemove(kv.Key, out _);
+                }
+            }
+        }
+
+        if (!_inFlightPaths.TryAdd(fullPath, 0))
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await ProcessFileAsync(fullPath).ConfigureAwait(false);
+            }
+            finally
+            {
+                _inFlightPaths.TryRemove(fullPath, out _);
+            }
+        });
+    }
+
+    private async Task ProcessFileAsync(string fullPath)
+    {
+        // Let initial shell/browser rename settle
+        await Task.Delay(350).ConfigureAwait(false);
+
+        if (!_isEnabled || _disposed || !File.Exists(fullPath) || Directory.Exists(fullPath))
+        {
+            return;
+        }
+
+        if (IsProtectedOrIgnoredPath(fullPath) || IsTemporaryOrHiddenName(fullPath))
+        {
+            return;
+        }
+
+        var fileName = Path.GetFileName(fullPath);
+        var rules = _database.GetAutoWatchRules();
+
+        // Never re-organize a file that already lives inside any enabled rule destination folder
+        if (IsInsideAnyRuleDestination(fullPath, rules))
+        {
+            return;
+        }
+
+        AutoWatchRule? matched = MatchRules(fileName, rules, fullPath);
+        bool matchedViaFallbackOnly = matched is not null &&
+            (IsGenericFallbackPattern(matched.KeywordPattern) ||
+             matched.RuleName.EndsWith(" - General", StringComparison.OrdinalIgnoreCase));
+
+        bool alreadyUnlocked = false;
+        if (matched is null || matchedViaFallbackOnly)
+        {
+            if (!await WaitForFileUnlockedAsync(fullPath).ConfigureAwait(false) || !_isEnabled || _disposed || !File.Exists(fullPath))
+            {
+                if (File.Exists(fullPath))
+                {
+                    _retryCooldowns[fullPath] = DateTime.UtcNow.AddSeconds(3);
+                }
+                return;
+            }
+            alreadyUnlocked = true;
+
+            var snippet = ExtractSearchableTextSnippet(fullPath);
+            if (!string.IsNullOrWhiteSpace(snippet))
+            {
+                var contentMatch = MatchRules(snippet, rules, fullPath, ignoreGenericFallbacks: true);
+                if (contentMatch is not null &&
+                    (!contentMatch.RuleName.EndsWith(" - General", StringComparison.OrdinalIgnoreCase) ||
+                     matched is null ||
+                     IsGenericFallbackPattern(matched.KeywordPattern)))
+                {
+                    matched = contentMatch;
+                }
+            }
+        }
+
+        if (matched is null)
+        {
+            _retryCooldowns[fullPath] = DateTime.UtcNow.AddSeconds(15);
+            return;
+        }
+
+        // Avoid moving if file is already inside the destination directory
+        var currentDir = Path.GetDirectoryName(fullPath) ?? string.Empty;
+        if (string.Equals(
+            Path.TrimEndingDirectorySeparator(currentDir),
+            Path.TrimEndingDirectorySeparator(matched.DestinationPath),
+            StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        if (!alreadyUnlocked)
+        {
+            bool ready = await WaitForFileUnlockedAsync(fullPath).ConfigureAwait(false);
+            if (!ready || !_isEnabled || _disposed || !File.Exists(fullPath))
+            {
+                if (File.Exists(fullPath))
+                {
+                    _retryCooldowns[fullPath] = DateTime.UtcNow.AddSeconds(3);
+                }
+                return;
+            }
+        }
+
+        try
+        {
+            var finalPath = _fileSystem.MoveItemSafe(fullPath, matched.DestinationPath);
+            _retryCooldowns.TryRemove(fullPath, out _);
+            _database.UpdateTagAndNotePath(fullPath, finalPath);
+
+            var ruleLabel = string.IsNullOrWhiteSpace(matched.RuleName)
+                ? matched.KeywordPattern
+                : matched.RuleName;
+
+            var entry = _database.AddAutoWatchHistory(fullPath, finalPath, ruleLabel);
+            _lastOrganizedSummary = $"{fileName} → {matched.DestinationPath}";
+            _undoService.Record(new UndoableOperation(
+                Description: $"Auto-organized {fileName}",
+                CurrentPath: finalPath,
+                PreviousPath: fullPath,
+                AutoWatchHistoryId: entry.Id));
+
+            FileOrganized?.Invoke(this, entry);
+        }
+        catch (Exception ex)
+        {
+            _lastError = $"Move failed ({fileName}): {ex.Message}";
+        }
+    }
+
+    private static bool IsGenericFallbackPattern(string? pattern)
+    {
+        if (string.IsNullOrWhiteSpace(pattern))
+        {
+            return true;
+        }
+
+        var trimmed = pattern.Trim();
+        if (trimmed == "*")
+        {
+            return true;
+        }
+
+        var orGroups = trimmed.Split(new[] { '|', ',' }, StringSplitOptions.RemoveEmptyEntries);
+        if (orGroups.Length == 0)
+        {
+            return true;
+        }
+
+        // Treat rule as a generic fallback if every OR term is just a file extension like ".pdf" or ".png"
+        foreach (var g in orGroups)
+        {
+            var term = g.Trim();
+            if (string.IsNullOrEmpty(term))
+            {
+                continue;
+            }
+            if (!term.StartsWith('.') || term.Contains(' ') || term.Contains('+') || term.Contains('&'))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static AutoWatchRule? MatchRules(
+        string candidateText,
+        IReadOnlyList<AutoWatchRule> rules,
+        string sourceFullPath,
+        bool ignoreGenericFallbacks = false)
+    {
+        foreach (var rule in rules)
+        {
+            if (!rule.IsEnabled || string.IsNullOrWhiteSpace(rule.DestinationPath))
+            {
+                continue;
+            }
+
+            if (ignoreGenericFallbacks && IsGenericFallbackPattern(rule.KeywordPattern))
+            {
+                continue;
+            }
+
+            if (!IsRuleApplicableToPath(rule.WatchPath, sourceFullPath))
+            {
+                continue;
+            }
+
+            if (MatchesKeywordPattern(candidateText, rule.KeywordPattern))
+            {
+                return rule;
+            }
+        }
+        return null;
+    }
+
+    private static bool IsRuleApplicableToPath(string? watchPath, string sourceFullPath)
+    {
+        if (string.IsNullOrWhiteSpace(watchPath) || watchPath.Trim() == "*")
+        {
+            return true;
+        }
+
+        try
+        {
+            var scope = Path.TrimEndingDirectorySeparator(Path.GetFullPath(watchPath.Trim()));
+            var fileDir = Path.TrimEndingDirectorySeparator(Path.GetDirectoryName(Path.GetFullPath(sourceFullPath)) ?? string.Empty);
+
+            if (string.Equals(fileDir, scope, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            // Drive root like "D:\" keeps trailing backslash after TrimEndingDirectorySeparator
+            if (scope.EndsWith(Path.DirectorySeparatorChar))
+            {
+                return fileDir.StartsWith(scope, StringComparison.OrdinalIgnoreCase);
+            }
+
+            return fileDir.StartsWith(scope + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsInsideAnyRuleDestination(string fullPath, IReadOnlyList<AutoWatchRule> rules)
+    {
+        string fileDir;
+        try
+        {
+            fileDir = Path.TrimEndingDirectorySeparator(Path.GetDirectoryName(Path.GetFullPath(fullPath)) ?? string.Empty);
+        }
+        catch
+        {
+            return false;
+        }
+
+        foreach (var rule in rules)
+        {
+            if (!rule.IsEnabled || string.IsNullOrWhiteSpace(rule.DestinationPath))
+            {
+                continue;
+            }
+
+            try
+            {
+                var dest = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rule.DestinationPath));
+                if (string.Equals(fileDir, dest, StringComparison.OrdinalIgnoreCase) ||
+                    (!dest.EndsWith(Path.DirectorySeparatorChar) &&
+                     fileDir.StartsWith(dest + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return true;
+                }
+            }
+            catch
+            {
+                // Ignore invalid destination paths
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsProtectedOrIgnoredPath(string fullPath)
+    {
+        string normalized;
+        try
+        {
+            normalized = Path.GetFullPath(fullPath);
+        }
+        catch
+        {
+            return true;
+        }
+
+        string[] blockedSegments =
+        {
+            @"\Windows\",
+            @"\Program Files\",
+            @"\Program Files (x86)\",
+            @"\ProgramData\",
+            @"\AppData\",
+            @"\$Recycle.Bin\",
+            @"\System Volume Information\",
+            @"\Recovery\",
+            @"\PerfLogs\",
+            @"\.git\",
+            @"\node_modules\",
+            @"\WindowsApps\"
+        };
+
+        foreach (var segment in blockedSegments)
+        {
+            if (normalized.Contains(segment, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private string ExtractSearchableTextSnippet(string fullPath)
+    {
+        try
+        {
+            var ext = Path.GetExtension(fullPath);
+            if (ext.Equals(".pdf", StringComparison.OrdinalIgnoreCase))
+            {
+                return FileSystemService.ReadPdfPreview(fullPath, maxPages: 1, maxChars: 2048);
+            }
+
+            var kind = FileSystemService.ClassifyFile(ext);
+            if (kind is FileEntryKind.Document or FileEntryKind.Code)
+            {
+                if (ext.Equals(".txt", StringComparison.OrdinalIgnoreCase) ||
+                    ext.Equals(".md", StringComparison.OrdinalIgnoreCase) ||
+                    ext.Equals(".csv", StringComparison.OrdinalIgnoreCase) ||
+                    ext.Equals(".json", StringComparison.OrdinalIgnoreCase) ||
+                    ext.Equals(".html", StringComparison.OrdinalIgnoreCase) ||
+                    ext.Equals(".xml", StringComparison.OrdinalIgnoreCase))
+                {
+                    return _fileSystem.ReadTextPreview(fullPath, maxBytes: 16384);
+                }
+            }
+        }
+        catch
+        {
+            // Best-effort text inspection
+        }
+        return string.Empty;
+    }
+
+    private static bool IsTemporaryOrHiddenName(string fullPath)
+    {
+        var name = Path.GetFileName(fullPath);
+        if (string.IsNullOrEmpty(name))
+        {
+            return true;
+        }
+
+        if (name.StartsWith("~$", StringComparison.Ordinal) || name.StartsWith(".", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var ext = Path.GetExtension(name);
+        if (TempExtensions.Contains(ext))
+        {
+            return true;
+        }
+
+        try
+        {
+            var attrs = File.GetAttributes(fullPath);
+            if ((attrs & (FileAttributes.Hidden | FileAttributes.System | FileAttributes.Temporary)) != 0)
+            {
+                return true;
+            }
+        }
+        catch
+        {
+            // Ignore attribute read race
+        }
+
+        return false;
+    }
+
+    private static async Task<bool> WaitForFileUnlockedAsync(string path)
+    {
+        int delayMs = 300;
+        for (int attempt = 0; attempt < 45; attempt++)
+        {
+            if (!File.Exists(path))
+            {
+                return false;
+            }
+
+            try
+            {
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                return true;
+            }
+            catch (IOException)
+            {
+                await Task.Delay(delayMs).ConfigureAwait(false);
+                delayMs = Math.Min(1500, delayMs + 200);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private void StopAllWatchers()
+    {
+        lock (_watcherLock)
+        {
+            StopWatchersInternal();
+        }
+    }
+
+    private void StopWatchersInternal()
+    {
+        foreach (var watcher in _watchers)
+        {
+            watcher.EnableRaisingEvents = false;
+            watcher.Created -= OnFileActivity;
+            watcher.Changed -= OnFileActivity;
+            watcher.Renamed -= OnFileRenamed;
+            watcher.Error -= OnWatcherError;
+            watcher.Dispose();
+        }
+        _watchers.Clear();
+        _watcherInfos.Clear();
+        _retryCooldowns.Clear();
+    }
+
+    public AutoWatchScanResult ScanExistingFiles(long? sourceId = null, bool specificRulesOnly = true)
+    {
+        var rules = _database.GetAutoWatchRules();
+        var sources = _database.GetAutoWatchSources()
+            .Where(s => sourceId.HasValue ? s.Id == sourceId.Value : s.IsEnabled)
+            .ToList();
+
+        int scannedCount = 0;
+        int movedCount = 0;
+        int skippedLockedCount = 0;
+        var movedEntries = new List<AutoWatchHistoryEntry>();
+        var errors = new List<string>();
+
+        foreach (var source in sources)
+        {
+            if (string.IsNullOrWhiteSpace(source.FolderPath) || !Directory.Exists(source.FolderPath))
+            {
+                continue;
+            }
+
+            foreach (var filePath in EnumerateCandidateFiles(source.FolderPath, source.IncludeSubdirectories))
+            {
+                if (_disposed)
+                {
+                    break;
+                }
+
+                if (IsProtectedOrIgnoredPath(filePath) || IsTemporaryOrHiddenName(filePath))
+                {
+                    continue;
+                }
+
+                if (IsInsideAnyRuleDestination(filePath, rules))
+                {
+                    continue;
+                }
+
+                scannedCount++;
+                var fileName = Path.GetFileName(filePath);
+                var matched = MatchRules(fileName, rules, filePath, ignoreGenericFallbacks: specificRulesOnly);
+
+                bool alreadyUnlocked = false;
+                if (matched is null)
+                {
+                    if (!TryOpenFileExclusive(filePath))
+                    {
+                        skippedLockedCount++;
+                        continue;
+                    }
+                    alreadyUnlocked = true;
+
+                    var snippet = ExtractSearchableTextSnippet(filePath);
+                    if (!string.IsNullOrWhiteSpace(snippet))
+                    {
+                        matched = MatchRules(snippet, rules, filePath, ignoreGenericFallbacks: true);
+                    }
+                }
+
+                if (matched is null)
+                {
+                    continue;
+                }
+
+                var currentDir = Path.GetDirectoryName(filePath) ?? string.Empty;
+                if (string.Equals(
+                    Path.TrimEndingDirectorySeparator(currentDir),
+                    Path.TrimEndingDirectorySeparator(matched.DestinationPath),
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (!alreadyUnlocked && !TryOpenFileExclusive(filePath))
+                {
+                    skippedLockedCount++;
+                    continue;
+                }
+
+                try
+                {
+                    var finalPath = _fileSystem.MoveItemSafe(filePath, matched.DestinationPath);
+                    _retryCooldowns.TryRemove(filePath, out _);
+                    _database.UpdateTagAndNotePath(filePath, finalPath);
+
+                    var ruleLabel = string.IsNullOrWhiteSpace(matched.RuleName)
+                        ? matched.KeywordPattern
+                        : matched.RuleName;
+
+                    var entry = _database.AddAutoWatchHistory(filePath, finalPath, ruleLabel);
+                    _lastOrganizedSummary = $"{fileName} → {matched.DestinationPath}";
+                    _undoService.Record(new UndoableOperation(
+                        Description: $"Auto-organized {fileName}",
+                        CurrentPath: finalPath,
+                        PreviousPath: filePath,
+                        AutoWatchHistoryId: entry.Id));
+
+                    movedEntries.Add(entry);
+                    movedCount++;
+                    FileOrganized?.Invoke(this, entry);
+                }
+                catch (Exception ex)
+                {
+                    var err = $"Move failed ({fileName}): {ex.Message}";
+                    _lastError = err;
+                    errors.Add(err);
+                }
+            }
+        }
+
+        return new AutoWatchScanResult(scannedCount, movedCount, skippedLockedCount, movedEntries, errors);
+    }
+
+    private static IEnumerable<string> EnumerateCandidateFiles(string rootPath, bool includeSubdirectories)
+    {
+        var dirs = new Stack<string>();
+        dirs.Push(rootPath);
+
+        while (dirs.Count > 0)
+        {
+            var currentDir = dirs.Pop();
+            if (IsProtectedOrIgnoredPath(currentDir + Path.DirectorySeparatorChar))
+            {
+                continue;
+            }
+
+            IEnumerable<string> files;
+            try
+            {
+                files = Directory.EnumerateFiles(currentDir);
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (var file in files)
+            {
+                yield return file;
+            }
+
+            if (!includeSubdirectories)
+            {
+                continue;
+            }
+
+            try
+            {
+                foreach (var sub in Directory.EnumerateDirectories(currentDir))
+                {
+                    if (!IsProtectedOrIgnoredPath(sub + Path.DirectorySeparatorChar))
+                    {
+                        dirs.Push(sub);
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore inaccessible directories
+            }
+        }
+    }
+
+    private static bool TryOpenFileExclusive(string path)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+        _disposed = true;
+        StopAllWatchers();
+    }
+}
+
+public sealed record AutoWatchEngineWatcherInfo(
+    long SourceId,
+    string FolderPath,
+    bool IncludeSubdirectories,
+    bool IsWatching,
+    string StatusMessage);
+
+public sealed record AutoWatchEngineStatus(
+    bool IsEnabled,
+    int ActiveWatcherCount,
+    int InFlightCount,
+    string? LastOrganizedSummary,
+    string? LastError,
+    IReadOnlyList<AutoWatchEngineWatcherInfo> Watchers);
+
+public sealed record AutoWatchScanResult(
+    int ScannedCount,
+    int MovedCount,
+    int SkippedLockedCount,
+    IReadOnlyList<AutoWatchHistoryEntry> MovedEntries,
+    IReadOnlyList<string> Errors);

@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="UraniumDocs.Controls.PdfViewportControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Border
+        x:Name="PaneBorder"
+        BorderThickness="1"
+        BorderBrush="Transparent"
+        CornerRadius="8"
+        PointerPressed="OnPanePointerPressed">
+        <Grid x:Name="ViewportRootGrid">
+            <Grid.Resources>
+                <MenuFlyout x:Name="PdfContextMenu">
+                    <ToggleMenuFlyoutItem
+                        x:Name="CtxToggleAnnotateMode"
+                        Text="Annotate Mode"
+                        Click="OnCtxToggleAnnotateModeClick" />
+                    <MenuFlyoutSeparator />
+                    <MenuFlyoutItem
+                        x:Name="CtxHighlight"
+                        Text="Highlight"
+                        Click="OnCtxHighlightClick">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xE7E6;" />
+                        </MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem
+                        x:Name="CtxPen"
+                        Text="Pen / Freehand Draw"
+                        Click="OnCtxPenClick">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xED63;" />
+                        </MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem
+                        x:Name="CtxStickyNote"
+                        Text="Add Note / Sticky Note"
+                        Click="OnCtxStickyNoteClick">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xE70B;" />
+                        </MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem
+                        x:Name="CtxEraser"
+                        Text="Eraser Tool"
+                        Click="OnCtxEraserClick">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xE75C;" />
+                        </MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem
+                        x:Name="CtxClearAnnotation"
+                        Text="Clear Page Ink"
+                        Click="OnCtxClearAnnotationClick">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xE74D;" />
+                        </MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutSeparator />
+                    <MenuFlyoutItem
+                        x:Name="CtxUndo"
+                        Text="Undo"
+                        KeyboardAcceleratorTextOverride="Ctrl+Z"
+                        Click="OnCtxUndoClick">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xE7A7;" />
+                        </MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem
+                        x:Name="CtxRedo"
+                        Text="Redo"
+                        KeyboardAcceleratorTextOverride="Ctrl+Y"
+                        Click="OnCtxRedoClick">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xE7A6;" />
+                        </MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                </MenuFlyout>
+            </Grid.Resources>
+            <ScrollViewer
+                x:Name="PdfScrollViewer"
+                HorizontalScrollBarVisibility="Auto"
+                VerticalScrollBarVisibility="Auto"
+                HorizontalScrollMode="Auto"
+                VerticalScrollMode="Auto"
+                SizeChanged="OnScrollViewerSizeChanged"
+                ViewChanged="OnScrollViewChanged">
+                <StackPanel
+                    x:Name="PagesStack"
+                    Spacing="14"
+                    Padding="18,14"
+                    HorizontalAlignment="Center" />
+            </ScrollViewer>
+
+            <!-- Floating Mini-Bar on Text Selection -->
+            <Border
+                x:Name="SelectionMiniBar"
+                Visibility="Collapsed"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Top"
+                CornerRadius="12"
+                Padding="9,6"
+                BorderThickness="1.5">
+                <Border.Shadow>
+                    <ThemeShadow />
+                </Border.Shadow>
+                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                    <Button Click="OnMiniHighlightColorClick" Tag="0" Width="22" Height="22" Padding="0" CornerRadius="11" Background="#FDE047" ToolTipService.ToolTip="Highlight Yellow" />
+                    <Button Click="OnMiniHighlightColorClick" Tag="1" Width="22" Height="22" Padding="0" CornerRadius="11" Background="#4ADE80" ToolTipService.ToolTip="Highlight Green" />
+                    <Button Click="OnMiniHighlightColorClick" Tag="2" Width="22" Height="22" Padding="0" CornerRadius="11" Background="#F472B6" ToolTipService.ToolTip="Highlight Pink" />
+                    <Button Click="OnMiniHighlightColorClick" Tag="3" Width="22" Height="22" Padding="0" CornerRadius="11" Background="#60A5FA" ToolTipService.ToolTip="Highlight Blue" />
+                    <Border Width="1" Height="16" Background="#55808080" Margin="2,0" />
+                    <Button Click="OnMiniUnderlineClick" Content="U" FontWeight="SemiBold" FontSize="12" Padding="7,2" CornerRadius="6" ToolTipService.ToolTip="Underline Selection" />
+                    <Button Click="OnMiniStrikeoutClick" Content="S" FontWeight="SemiBold" FontSize="12" Padding="7,2" CornerRadius="6" ToolTipService.ToolTip="Strikethrough Selection" />
+                    <Button Click="OnMiniCopyClick" Content="Copy" FontSize="11.5" Padding="8,2" CornerRadius="6" ToolTipService.ToolTip="Copy Selected Text" />
+                </StackPanel>
+            </Border>
+
+            <!-- Inline FreeText / Sticky Note Editor Popup -->
+            <Border
+                x:Name="InlineTextPopup"
+                Visibility="Collapsed"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Top"
+                Width="280"
+                CornerRadius="12"
+                Padding="12"
+                BorderThickness="1.5">
+                <Border.Shadow>
+                    <ThemeShadow />
+                </Border.Shadow>
+                <StackPanel Spacing="7">
+                    <TextBlock x:Name="InlinePopupHeader" Text="Add Text Note" FontSize="11.5" FontWeight="SemiBold" />
+                    <TextBox
+                        x:Name="InlinePopupInput"
+                        AcceptsReturn="True"
+                        TextWrapping="Wrap"
+                        MinHeight="54"
+                        MaxHeight="130"
+                        PlaceholderText="Type text or comment..."
+                        KeyDown="OnInlinePopupKeyDown" />
+                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                        <Button Content="Cancel" Click="OnInlinePopupCancelClick" Padding="10,4" CornerRadius="6" FontSize="11.5" />
+                        <Button Content="Apply" Click="OnInlinePopupApplyClick" Padding="12,4" CornerRadius="6" FontSize="11.5" FontWeight="SemiBold" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Border>
+</UserControl>
